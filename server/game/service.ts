@@ -1,8 +1,9 @@
 /**
  * The rules of online play, independent of any database or web framework:
- * creating a game, joining it by invite code, playing a half-move, resigning
- * and cancelling. Every move is replayed through the shared rules engine
- * before it is stored, so a modified browser cannot cheat.
+ * creating a casual game or a ranked match, joining it by invite code,
+ * playing a half-move, resigning and cancelling. Every move is replayed
+ * through the shared rules engine before it is stored, so a modified browser
+ * cannot cheat, and every move is checked against the mover's clock.
  *
  * Storage is reached only through the GameStore interface, which keeps this
  * file unit-testable with an in-memory store (tests/online/service.test.ts)
@@ -13,7 +14,9 @@ import {
   CODE_ALPHABET, CODE_LENGTH, normalizeCode, replay, sideOf, toOnlineResult,
   type GameErrorCode, type OnlineGame, type OnlineResult,
 } from '../../src/online/protocol';
-import { turnTimedOut } from '../../src/online/turnClock';
+import { roleOnSide, type GameMode, type MatchRole, type OnlineMatch } from '../../src/online/match';
+import { TIME_CONTROLS, turnTimedOut } from '../../src/online/turnClock';
+import { planMatchUpdate, type MatchUpdate } from './match';
 
 /** The fields needed to insert a new waiting game. */
 export interface NewGame {
@@ -21,6 +24,10 @@ export interface NewGame {
   created_by: string;
   dark: string | null;
   light: string | null;
+  mode: GameMode;
+  /** Both players' starting clocks, [dark, light] in milliseconds. */
+  clock_ms: [number, number];
+  increment_ms: number;
 }
 
 /** Persistence used by the service. Every method is a single atomic operation. */
@@ -32,17 +39,24 @@ export interface GameStore {
   /** Loads a game by invite code, or null. */
   getGameByCode(code: string): Promise<OnlineGame | null>;
   /**
-   * Seats `userId` in the empty `seat` and starts the game (and Dark's turn
-   * clock), only if it is still waiting with that seat open.
+   * Seats `userId` in the empty `seat` and starts the game (and Dark's
+   * clock), only if it is still waiting with that seat open. Starting a
+   * ranked game also creates its match, with the game's creator as player A.
    */
   seatPlayer(id: string, seat: 'dark' | 'light', userId: string): Promise<OnlineGame | null>;
   /**
    * Appends `move` (or nothing, for a resignation or timeout) to an active
-   * game whose move_count is still `expected`, restarting the turn clock when
-   * a sow completes a turn; ends the game and updates ratings when `result`
-   * is given. Returns null if the game changed in the meantime.
+   * game whose move_count is still `expected`. A sow completes a turn: the
+   * time the mover used comes off their clock, the increment is added, and
+   * the next player's clock starts. `result` ends the game; a ranked game
+   * then needs `match`, which updates its match, creates the next game or
+   * rates the finished match. Returns null if the game changed meanwhile.
    */
-  commit(id: string, expected: number, move: Move | null, toMove: Player, result: OnlineResult | null): Promise<OnlineGame | null>;
+  commit(
+    id: string, expected: number, move: Move | null, toMove: Player, result: OnlineResult | null, match?: MatchUpdate | null,
+  ): Promise<OnlineGame | null>;
+  /** Loads a match by id, or null. */
+  getMatch(id: string): Promise<OnlineMatch | null>;
   /** Marks a waiting game as aborted. Returns null if it is no longer waiting. */
   abort(id: string): Promise<OnlineGame | null>;
 }
@@ -86,16 +100,24 @@ export async function mustGet(store: GameStore, id: string): Promise<OnlineGame>
   return game;
 }
 
-/** Creates a waiting game with `userId` seated as `side`, under a fresh invite code. */
+/**
+ * Creates a waiting game with `userId` seated as `side`, under a fresh invite
+ * code: a single casual game, or the first game of a ranked match. Its clocks
+ * come from the mode's time control.
+ */
 export async function createGame(
-  store: GameStore, userId: string, side: Player, random: RandomSource = secureRandom,
+  store: GameStore, userId: string, side: Player, random: RandomSource = secureRandom, mode: GameMode = 'casual',
 ): Promise<OnlineGame> {
+  const { baseMs, incrementMs } = TIME_CONTROLS[mode];
   for (let i = 0; i < MAX_ATTEMPTS; i++) {
     const inserted = await store.insertGame({
       code: makeCode(random),
       created_by: userId,
       dark: side === 0 ? userId : null,
       light: side === 1 ? userId : null,
+      mode,
+      clock_ms: [baseMs, baseMs],
+      increment_ms: incrementMs,
     });
     if (inserted !== 'code_taken') return inserted;
   }
@@ -122,8 +144,8 @@ export async function joinGame(store: GameStore, userId: string, rawCode: string
 /**
  * Plays one half-move for `userId`. `seq` is the number of half-moves the
  * player's browser had seen; a mismatch means it is out of date (conflict).
- * A move that arrives after the player's turn clock ran out is refused and
- * ends the game as a loss on time instead.
+ * A move that arrives after the player's clock ran out is refused and ends
+ * the game as a loss on time instead.
  */
 export async function playMove(
   store: GameStore, userId: string, gameId: string, seq: number, move: Move, now: Clock = Date.now,
@@ -136,28 +158,50 @@ export async function playMove(
   const state = replay(game.moves);
   if (state.toMove !== side) throw new ServiceError('forbidden', 'It is not your turn.');
   if (turnTimedOut(game, now())) {
-    await store.commit(game.id, game.move_count, null, game.to_move, { winner: opponent(side), reason: 'timeout' });
-    throw new ServiceError('conflict', 'Your time for this turn ran out, so the game is over.');
+    await endGame(store, game, null, game.to_move, { winner: opponent(side), reason: 'timeout' });
+    throw new ServiceError('conflict', 'Your clock ran out, so the game is over.');
   }
   if (!isLegal(state, move)) throw new ServiceError('illegal_move', 'That move is not legal.');
   const next = applyMove(state, move);
-  const result = next.result ? toOnlineResult(next.result) : null;
-  const saved = await store.commit(game.id, seq, move, next.toMove, result);
+  const saved = next.result
+    ? await endGame(store, game, move, next.toMove, toOnlineResult(next.result))
+    : await store.commit(game.id, seq, move, next.toMove, null);
   if (!saved) throw new ServiceError('conflict', 'The game changed; it will refresh.');
   return saved;
 }
 
-/** Resigns an active game for `userId`; the opponent wins. Retries if a move lands at the same moment. */
-export async function resign(store: GameStore, userId: string, gameId: string): Promise<OnlineGame> {
+/**
+ * Resigns an active game for `userId`; the opponent wins it. In a ranked
+ * match, `wholeMatch` concedes the match too, so nobody has to sit out the
+ * remaining games. Retries if a move lands at the same moment.
+ */
+export async function resign(store: GameStore, userId: string, gameId: string, wholeMatch = false): Promise<OnlineGame> {
   for (let i = 0; i < MAX_ATTEMPTS; i++) {
     const game = await mustGet(store, gameId);
     const side = sideOf(game, userId);
     if (side === null) throw new ServiceError('forbidden', 'You are not playing in this game.');
     if (game.status !== 'active') throw new ServiceError('conflict', `The game is ${game.status}.`);
-    const saved = await store.commit(game.id, game.move_count, null, game.to_move, { winner: opponent(side), reason: 'resign' });
+    const saved = await endGame(store, game, null, game.to_move, { winner: opponent(side), reason: 'resign' }, wholeMatch ? side : null);
     if (saved) return saved;
   }
   throw new ServiceError('conflict', 'Could not resign; please try again.');
+}
+
+/**
+ * Ends active `game` with `result`, after `move` (or none, for a
+ * resignation or timeout). A casual game simply ends, unrated. A ranked game
+ * also moves its match on: the score, then the next game or, once the match
+ * is decided, its rating change. `concededBy` is the colour of a player who
+ * resigned the whole match. Returns null if the game changed meanwhile.
+ */
+export async function endGame(
+  store: GameStore, game: OnlineGame, move: Move | null, toMove: Player, result: OnlineResult, concededBy: Player | null = null,
+): Promise<OnlineGame | null> {
+  if (game.mode !== 'ranked') return store.commit(game.id, game.move_count, move, toMove, result);
+  const match = game.match_id ? await store.getMatch(game.match_id) : null;
+  if (!match || game.match_game === null) throw new Error(`ranked game ${game.id} has no match`);
+  const conceder: MatchRole | null = concededBy === null ? null : roleOnSide(match.a_first_side, game.match_game, concededBy);
+  return store.commit(game.id, game.move_count, move, toMove, result, planMatchUpdate(match, game, result, conceder));
 }
 
 /** Cancels a game nobody has joined yet. Only its creator may do this. */

@@ -5,7 +5,11 @@
  * no online state of its own.
  */
 import { PLAYER_NAMES, type Player } from '../../core';
+import {
+  MATCH_GAMES, formatPoints, matchOutcome, otherRole, roleOnSide, type GameMode, type MatchRole, type OnlineMatch,
+} from '../../online/match';
 import { USERNAME_PATTERN, type OnlineGame, type Profile } from '../../online/protocol';
+import { TIME_CONTROLS, describeTimeControl, formatClock } from '../../online/turnClock';
 import type { CaptchaStatus } from '../../online/turnstile';
 import { clearChildren, htmlEl } from '../dom';
 
@@ -14,11 +18,15 @@ export interface OnlineActions {
   signIn(email: string, password: string): void;
   signUp(email: string, password: string, username: string): void;
   signOut(): void;
-  createGame(side: Player): void;
+  /** Starts a casual game or a ranked match, playing `side` in the first game. */
+  createGame(side: Player, mode: GameMode): void;
   joinGame(code: string): void;
   resumeGame(gameId: string): void;
   cancelGame(): void;
-  resign(): void;
+  /** Resigns the game on screen; `wholeMatch` concedes its ranked match too. */
+  resign(wholeMatch: boolean): void;
+  /** Opens the next game of the match on screen. */
+  openNextGame(): void;
   backToLobby(): void;
 }
 
@@ -36,14 +44,23 @@ export interface LobbyModel {
   openGames: OpenGameItem[];
 }
 
-/** The turn clock of an active game, as shown in the card. */
-export interface TurnClock {
-  /** The side whose turn it is. */
+/** Both players' clocks in an active game, as shown in the card. */
+export interface GameClocks {
+  /** Milliseconds left on [Dark, Light]'s clock (negative once run out). */
+  msLeft: [number, number];
+  /** The side whose clock is running (whose turn it is). */
   toMove: Player;
   /** True when it is the local player's turn. */
   yours: boolean;
-  /** Milliseconds left this turn (negative once it has run out). */
-  msLeft: number;
+}
+
+/** The ranked match a game belongs to, as shown in the card. */
+export interface MatchModel {
+  match: OnlineMatch;
+  /** Usernames of players A and B (null while loading or for a deleted account). */
+  names: [string | null, string | null];
+  /** The local player's role, or null when watching. */
+  role: MatchRole | null;
 }
 
 /** Everything the in-game screen shows. */
@@ -55,6 +72,8 @@ export interface GameModel {
   players: [Profile | null, Profile | null];
   /** The shareable invite link, or null when the invite code is not known. */
   inviteUrl: string | null;
+  /** The game's ranked match, or null for a casual game (or while it loads). */
+  match: MatchModel | null;
 }
 
 /** The line under the human check for each of its states (null: no line). */
@@ -77,12 +96,12 @@ const HEADING = 'mb-2 font-serif text-base tracking-[0.08em] text-gold [font-var
 /** Renders the online and leaderboard cards. */
 export class OnlineView {
   private readonly body: HTMLElement;
-  /** The turn-clock line of the active game card, or null when no game is active. */
+  /** The turn line ("Your turn · 9:41 left") of the active game card, or null when no game is active. */
   private clock: HTMLElement | null = null;
+  /** Each player's clock in the active game card ([Dark, Light]), or null when no game is active. */
+  private playerClocks: [HTMLElement, HTMLElement] | null = null;
   private readonly message: HTMLElement;
   private readonly board: HTMLOListElement;
-  /** Set while a resign needs a second click to confirm (no browser dialogs). */
-  private resignArmed = false;
   /** The sign-in form's submit button and human-check note, while that form is shown. */
   private authSubmit: HTMLButtonElement | null = null;
   private captchaNote: HTMLElement | null = null;
@@ -180,8 +199,12 @@ export class OnlineView {
       htmlEl('option', { value: '0' }, ['Dark (moves first)']),
       htmlEl('option', { value: '1' }, ['Light']),
     ]);
+    const mode = htmlEl('select', { name: 'mode', class: INPUT }, [
+      htmlEl('option', { value: 'ranked' }, [`Ranked match · best of ${MATCH_GAMES} · ${describeTimeControl(TIME_CONTROLS.ranked)}`]),
+      htmlEl('option', { value: 'casual' }, [`Casual game · ${describeTimeControl(TIME_CONTROLS.casual)} · unrated`]),
+    ]);
     const create = htmlEl('button', { type: 'button', class: 'btn btn-gold' }, ['New game']);
-    create.addEventListener('click', () => this.actions.createGame(Number(side.value) as Player));
+    create.addEventListener('click', () => this.actions.createGame(Number(side.value) as Player, mode.value as GameMode));
 
     const code = htmlEl('input', {
       type: 'text', name: 'code', maxlength: 7, placeholder: 'Invite code', autocomplete: 'off',
@@ -200,7 +223,8 @@ export class OnlineView {
 
     this.setBody([
       who,
-      htmlEl('div', { class: 'grid grid-cols-[1fr_auto] items-end gap-2' }, [htmlEl('label', { class: LABEL }, ['You play', side]), create]),
+      htmlEl('label', { class: LABEL }, ['Game type', mode]),
+      htmlEl('div', { class: 'grid grid-cols-[1fr_auto] items-end gap-2' }, [htmlEl('label', { class: LABEL }, ['You play (first game)', side]), create]),
       joinForm,
       ...(games.length ? [htmlEl('div', { class: 'flex flex-col gap-1.5' }, [
         htmlEl('h3', { class: 'text-xs uppercase tracking-wider text-ink-faint' }, ['Your games']), ...games,
@@ -209,17 +233,24 @@ export class OnlineView {
     ]);
   }
 
-  /** Shows the game in progress (or finished): players, invite link while waiting, and actions. */
+  /**
+   * Shows the game in progress (or finished): what kind of game it is (and
+   * the match score), the players and their clocks, the invite link while
+   * waiting, and the actions that fit.
+   */
   showGame(model: GameModel): void {
     const { game, side, players } = model;
-    this.resignArmed = false;
     this.clock = null;
-    const rows: HTMLElement[] = [];
+    this.playerClocks = null;
+    const rows: HTMLElement[] = [gameHeading(model)];
+    const clocks: HTMLElement[] = [];
 
     rows.push(htmlEl('div', { class: 'grid grid-cols-2 gap-2 text-sm' }, [0, 1].map((p) => {
       const profile = players[p];
       const name = profile?.username ?? (game[p === 0 ? 'dark' : 'light'] ? '…' : 'Open seat');
       const delta = game.rating_delta ? game.rating_delta[p] : null;
+      const clock = htmlEl('span', { class: 'font-serif text-lg tabular-nums text-ink-dim', 'data-clock': PLAYER_NAMES[p] }, [formatClock(game.clock_ms[p])]);
+      clocks.push(clock);
       return htmlEl('div', { class: 'flex flex-col' }, [
         htmlEl('span', { class: 'flex items-center gap-1.5' }, [
           htmlEl('span', { class: `inline-block size-3 rounded-full bead-${p}` }),
@@ -228,6 +259,7 @@ export class OnlineView {
         htmlEl('span', { class: 'text-ink-faint tabular-nums' }, [
           profile ? `${PLAYER_NAMES[p]} · ${profile.rating}${delta !== null ? ` (${delta >= 0 ? '+' : ''}${delta})` : ''}` : PLAYER_NAMES[p],
         ]),
+        clock,
       ]);
     })));
 
@@ -243,53 +275,66 @@ export class OnlineView {
         htmlEl('p', { class: 'text-sm text-ink-dim' }, [
           'Send this link to your opponent, or tell them the code ',
           htmlEl('strong', { class: 'tracking-[0.2em] text-gold-hi' }, [game.code]),
-          '. The game starts when they join.',
+          game.mode === 'ranked' ? '. The match starts when they join.' : '. The game starts when they join.',
         ]),
         htmlEl('div', { class: 'flex gap-2' }, [link, copy]),
         this.button('Cancel game', () => this.actions.cancelGame()),
       );
     } else if (game.status === 'active') {
+      this.playerClocks = [clocks[0], clocks[1]];
       this.clock = htmlEl('p', { class: 'text-sm tabular-nums text-ink-dim', 'aria-live': 'off' });
       rows.push(this.clock);
       const buttons: HTMLElement[] = [this.button('Lobby', () => this.actions.backToLobby(), 'Leave this screen; the game stays open')];
       if (side !== null) {
-        const resign = this.button('Resign', () => {
-          if (!this.resignArmed) {
-            this.resignArmed = true;
-            resign.textContent = 'Confirm resign';
-            resign.classList.add('border-crimson', 'text-[#ffb3c0]');
-            return;
-          }
-          this.actions.resign();
-        });
-        buttons.push(resign);
+        const ranked = game.mode === 'ranked';
+        buttons.push(this.confirmButton(ranked ? 'Resign game' : 'Resign', () => this.actions.resign(false)));
+        if (ranked) buttons.push(this.confirmButton('Concede match', () => this.actions.resign(true)));
       }
       rows.push(htmlEl('div', { class: 'flex gap-2.5 [&>*]:flex-1' }, buttons));
     } else {
-      rows.push(
-        htmlEl('p', { class: 'text-sm text-ink' }, [describeEnd(game, side, players)]),
-        this.button('Back to lobby', () => this.actions.backToLobby(), undefined, true),
-      );
+      rows.push(htmlEl('p', { class: 'text-sm text-ink' }, [describeEnd(game, side, players)]));
+      const match = model.match;
+      if (match && game.next_game) {
+        const next = (game.match_game ?? 0) + 1;
+        const yourSide = match.role ? sideOfRole(match.match, next, match.role) : null;
+        rows.push(
+          htmlEl('p', { class: 'text-sm text-ink-dim' }, [
+            `Game ${next} of the match has started${yourSide === null ? '' : `; you play ${PLAYER_NAMES[yourSide]}`}. Your clock runs from now.`,
+          ]),
+          htmlEl('div', { class: 'flex gap-2.5 [&>*]:flex-1' }, [
+            this.button('Lobby', () => this.actions.backToLobby()),
+            this.button(`Play game ${next}`, () => this.actions.openNextGame(), undefined, true),
+          ]),
+        );
+      } else {
+        if (match?.match.status === 'finished') rows.push(htmlEl('p', { class: 'text-sm text-gold-hi' }, [describeMatchEnd(match)]));
+        rows.push(this.button('Back to lobby', () => this.actions.backToLobby(), undefined, true));
+      }
     }
     this.setBody(rows);
   }
 
   /**
-   * Shows how long the player to move has left this turn, e.g. "Your turn ·
-   * 4:32 left". Turns gold under a minute. `null` clears it.
+   * Shows both players' clocks, the running one highlighted, and a line
+   * such as "Your turn · 9:41 left" (gold under a minute). `null` clears the line.
    */
-  showClock(clock: TurnClock | null): void {
-    if (!this.clock) return;
-    if (!clock) {
+  showClock(clocks: GameClocks | null): void {
+    if (!this.clock || !this.playerClocks) return;
+    if (!clocks) {
       this.clock.textContent = '';
       return;
     }
-    const secs = Math.max(0, Math.ceil(clock.msLeft / 1000));
-    const time = `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`;
-    const who = clock.yours ? 'Your turn' : `${PLAYER_NAMES[clock.toMove]}'s turn`;
-    this.clock.textContent = secs > 0 ? `${who} · ${time} left` : `${who} · time is up`;
-    this.clock.classList.toggle('text-gold-hi', secs < 60);
-    this.clock.classList.toggle('text-ink-dim', secs >= 60);
+    this.playerClocks.forEach((el, p) => {
+      el.textContent = formatClock(clocks.msLeft[p]);
+      const running = p === clocks.toMove;
+      el.classList.toggle('text-gold-hi', running);
+      el.classList.toggle('text-ink-dim', !running);
+    });
+    const ms = clocks.msLeft[clocks.toMove];
+    const who = clocks.yours ? 'Your turn' : `${PLAYER_NAMES[clocks.toMove]}'s turn`;
+    this.clock.textContent = ms > 0 ? `${who} · ${formatClock(ms)} left` : `${who} · time is up`;
+    this.clock.classList.toggle('text-gold-hi', ms < 60_000);
+    this.clock.classList.toggle('text-ink-dim', ms >= 60_000);
   }
 
   /** Fills the leaderboard; `meId` highlights the signed-in player. */
@@ -335,12 +380,31 @@ export class OnlineView {
     return btn;
   }
 
+  /**
+   * Makes a button that needs a second click to act (no browser dialogs):
+   * the first click turns it red and asks to confirm.
+   */
+  private confirmButton(label: string, onConfirm: () => void): HTMLButtonElement {
+    let armed = false;
+    const btn = this.button(label, () => {
+      if (armed) {
+        onConfirm();
+        return;
+      }
+      armed = true;
+      btn.textContent = `Confirm ${label.toLowerCase()}`;
+      btn.classList.add('border-crimson', 'text-[#ffb3c0]');
+    });
+    return btn;
+  }
+
   /** One row of the "Your games" list, with a Resume button. */
   private openGameRow(item: OpenGameItem): HTMLElement {
     const { game } = item;
+    const kind = game.mode === 'ranked' ? `Ranked${game.match_game ? ` game ${game.match_game}` : ''}` : 'Casual';
     const text = game.status === 'waiting'
-      ? `Waiting for an opponent${game.code ? ` · code ${game.code}` : ''}`
-      : `vs ${item.opponent ?? '…'} · ${item.yourTurn ? 'your turn' : 'their turn'}`;
+      ? `${kind} · waiting for an opponent${game.code ? ` · code ${game.code}` : ''}`
+      : `${kind} vs ${item.opponent ?? '…'} · ${item.yourTurn ? 'your turn' : 'their turn'}`;
     const resume = this.button('Open', () => this.actions.resumeGame(game.id));
     resume.classList.add('px-3', 'py-1', 'text-sm');
     return htmlEl('div', { class: 'flex items-center justify-between gap-2 text-sm' }, [
@@ -363,7 +427,55 @@ export function describeEnd(game: OnlineGame, side: Player | null, players: [Pro
   if (r.winner === null) return 'The game ended in a draw.';
   const winner = side === r.winner ? 'You' : players[r.winner]?.username ?? PLAYER_NAMES[r.winner];
   const how = r.reason === 'resign' ? 'by resignation'
-    : r.reason === 'timeout' ? 'on time (the turn clock ran out)'
+    : r.reason === 'timeout' ? 'on time (the other clock ran out)'
       : r.reason === 'wells' ? 'by holding 5 wells' : 'on the final count';
   return `${winner} won ${how}.`;
+}
+
+/** The colour a player of `role` plays in game `gameNumber` of `match`. */
+function sideOfRole(match: OnlineMatch, gameNumber: number, role: MatchRole): Player {
+  return roleOnSide(match.a_first_side, gameNumber, 0) === role ? 0 : 1;
+}
+
+/** The score as "alice 2 – 1 bob" (players A and B). */
+export function describeScore(model: MatchModel): string {
+  const [a, b] = model.names;
+  const [pa, pb] = model.match.points;
+  return `${a ?? 'Player A'} ${formatPoints(pa)} – ${formatPoints(pb)} ${b ?? 'Player B'}`;
+}
+
+/**
+ * One sentence on how a finished match ended, with the local player's rating
+ * change: "You won the match 3–1." or, when the loser conceded before the
+ * score decided it, "You won the match: bob conceded at 1–1."
+ */
+export function describeMatchEnd(model: MatchModel): string {
+  const { match, role, names } = model;
+  const winner = match.result?.winner ?? null;
+  const delta = role && match.rating_delta ? match.rating_delta[role === 'a' ? 0 : 1] : null;
+  const rating = delta === null ? '' : ` Rating ${delta >= 0 ? '+' : ''}${delta}.`;
+  /** The display name of a role ("You" for the local player). */
+  const nameOf = (r: MatchRole) => (r === role ? 'You' : names[r === 'a' ? 0 : 1] ?? `Player ${r.toUpperCase()}`);
+  const [pa, pb] = match.points;
+  if (winner === null) return `The match was drawn ${formatPoints(pa)}–${formatPoints(pb)}.${rating}`;
+  const [won, lost] = winner === 'a' ? [pa, pb] : [pb, pa];
+  const score = `${formatPoints(won)}–${formatPoints(lost)}`;
+  const decided = matchOutcome(match.points, match.games_played)?.winner === winner;
+  if (decided) return `${nameOf(winner)} won the match ${score}.${rating}`;
+  const loser = otherRole(winner);
+  return `${nameOf(winner)} won the match: ${loser === role ? 'you' : nameOf(loser)} conceded at ${score}.${rating}`;
+}
+
+/** The card's first line: the kind of game, and for a ranked game its number and the match score. */
+function gameHeading(model: GameModel): HTMLElement {
+  const { game, match } = model;
+  const line = 'text-xs uppercase tracking-wider text-ink-faint';
+  if (game.mode !== 'ranked') {
+    return htmlEl('p', { class: line }, [`Casual game · ${describeTimeControl(TIME_CONTROLS.casual)} · unrated`]);
+  }
+  const which = game.match_game ? ` · game ${game.match_game} of ${MATCH_GAMES}` : ` · best of ${MATCH_GAMES}`;
+  return htmlEl('div', { class: 'flex flex-col gap-0.5' }, [
+    htmlEl('p', { class: line }, [`Ranked match${which} · ${describeTimeControl(TIME_CONTROLS.ranked)}`]),
+    ...(match ? [htmlEl('p', { class: 'font-serif text-base text-ink tabular-nums', 'data-score': '' }, [describeScore(match)])] : []),
+  ]);
 }

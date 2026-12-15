@@ -89,19 +89,33 @@ game's first name, Five Wells; the rules are the same).
 ### Playing online
 
 - Choose **Online**, then sign in or create an account (email, password, username).
-- **New game** creates a game and shows an **invite link** (and a 6-letter code). Send it
-  to your opponent; the game starts as soon as they open it and sign in. Anyone can also
-  type the code into **Join**.
+- Pick a **game type**, then **New game**: it shows an **invite link** (and a 6-letter
+  code). Send it to your opponent; play starts as soon as they open it and sign in.
+  Anyone can also type the code into **Join**.
+  - **Ranked match · best of 5 · 10+5**: up to five games against the same opponent,
+    colours swapping every game (you choose your colour for game 1). A win scores 1, a
+    draw ½. The match ends as soon as one player can't be caught (3–0 ends after three
+    games); after five games, equal points is a drawn match. When a game ends, the next one
+    starts at once and the card offers **Play game N**. Ratings change once, at the end
+    of the match.
+  - **Casual game · 15+10 · unrated**: a single game that doesn't touch ratings.
 - Moves appear on both screens live. Games are saved on the server, so you can close the
   tab, reload, or switch devices: the lobby lists your unfinished games under *Your games*.
-- **Resign** (asks for a second click to confirm) ends the game. **Lobby** leaves the
-  screen without ending the game.
-- Each player has **5 minutes per turn** (placement and sow together); the card counts
-  down. Run out and you lose on time: the server refuses a late move, and either
-  player's browser ends the game when the clock hits zero, so leaving cannot stall it.
-- Every finished online game is **ranked**: both players' Elo ratings change (everyone
-  starts at 1200) and the **Leaderboard** card shows the top 10. Your rating and
-  win–loss–draw record are shown in the lobby.
+- **Resign** (in a ranked match, **Resign game**) ends the game as a loss. In a ranked
+  match, **Concede match** ends the whole match as a loss, so nobody has to sit out the
+  remaining games. Both ask for a second click to confirm. **Lobby** leaves the screen
+  without ending the game.
+- **Chess clocks.** Each player has a bank of thinking time for the whole game: **15
+  minutes** in casual games, **10 minutes** in ranked ones. Your clock runs only during
+  your own turn (placement and sow together), and every turn you finish adds an
+  increment back: **10 seconds** casual, **5 seconds** ranked. The card shows both clocks
+  and how long the player to move has left. Run out and you lose that game on time: the
+  server refuses a late move, and either player's browser ends the game when the clock
+  hits zero, so leaving cannot stall it.
+- **Ratings.** Only ranked matches are rated: when a match ends, both players' Elo ratings
+  change once (everyone starts at 1200, K = 32, scored on the match result) and the
+  **Leaderboard** card shows the top 10. Your rating and win–loss–draw record (of rated
+  results) are shown in the lobby.
 - Online play only appears when the site was built with a backend configured (see
   [Online play: setup](#online-play-setup)); without it the rest of the game works as before.
 
@@ -118,7 +132,9 @@ sown/
 │   └── build-functions.mjs Bundles server/functions/*.ts into supabase/functions/*/index.js
 ├── server/                 Online play, server side (runs as a Supabase Edge Function)
 │   ├── game/
-│   │   ├── service.ts      Create / join / move / resign / cancel, checked by the rules engine
+│   │   ├── service.ts      Create / join / move / resign / cancel, checked by the rules engine and the clock
+│   │   ├── match.ts        What a finished ranked game does to its match: score, next game, result
+│   │   ├── timeout.ts      Ending a game whose clock ran out
 │   │   ├── handler.ts      HTTP layer: CORS, sign-in check, request parsing, rate limits, error codes
 │   │   ├── rateLimit.ts    Per-account request limits (general, new games, join attempts)
 │   │   ├── supabaseStore.ts  GameStore over the Supabase database
@@ -138,6 +154,8 @@ sown/
 │   │   └── index.ts        Public entry point for the engine
 │   ├── online/             Online play, browser side (no DOM)
 │   │   ├── protocol.ts     Shared with the server: game row, requests, move parsing, replay
+│   │   ├── match.ts        Shared: best-of-5 rules (colours, points, when a match is decided)
+│   │   ├── turnClock.ts    Shared: the chess clocks (15+10 casual, 10+5 ranked), time left, timeouts
 │   │   ├── backend.ts      OnlineBackend: accounts, profiles, leaderboard, requests, live updates
 │   │   ├── turnstile.ts    Cloudflare Turnstile: loads the script, runs the "are you human?" check
 │   │   └── config.ts       Reads VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY / VITE_TURNSTILE_SITE_KEY
@@ -194,14 +212,20 @@ sown/
     ├── storage.test.ts     Saved preferences: namespacing, pre-rename migration, broken storage
     ├── online/
     │   ├── service.test.ts     Server rules, HTTP handler and rate limits with in-memory fakes
+    │   ├── match.test.ts       Best-of-5 scoring, colours and when a match is decided
+    │   ├── rankedMatch.test.ts  Ranked matches on the server: next games, sweeps, game 5, conceding
+    │   ├── turnClock.test.ts   Chess clocks: charging, increments, late moves, timeout claims
     │   ├── turnstile.test.ts   The human check: tokens, single use, expiry, script loading
     │   ├── memoryStore.ts      In-memory GameStore used by the unit tests
     │   ├── memoryRateLimiter.ts  In-memory RateLimiter with a controllable clock
-    │   └── supabase.integration.test.ts  Full online game against a real Supabase stack
+    │   ├── supabase.integration.test.ts  Full online game against a real Supabase stack
+    │   ├── security.integration.test.ts  Private invite codes, deleted accounts, bad ids
+    │   ├── turnClock.integration.test.ts  Clocks charged and enforced by the real database
+    │   └── rankedMatch.integration.test.ts  A whole ranked match, rated once, on the real stack
     ├── deploy/
     │   └── headers.test.ts     The generated security headers allow exactly what the build uses
     ├── e2e/
-    │   └── online.e2e.mjs      Two browsers play an online game through the real UI
+    │   └── online.e2e.mjs      Two browsers play a ranked match through the real UI
     ├── bench.test.ts       Optional match benchmark (BENCH=1)
     ├── ttbench.test.ts     Optional search-speed benchmark (BENCH=1)
     └── helpers.ts          Test helpers to build positions and play games
@@ -371,14 +395,35 @@ to grow into. The browser talks to it in three ways:
    channel `game:<id>`. Signed-in players may listen; nobody may send on these channels.
 
 **Game data.** A `games` row holds the seats, status (`waiting`, `active`, `finished`,
-`aborted`), a short invite code and the full list of half-moves. The position is always
+`aborted`), its mode (`casual` or `ranked`), a short invite code, both clocks and the full
+list of half-moves. The position is always
 recomputed from the moves, so it can never disagree with the history. Each move request
 carries `seq`, the number of moves the browser had seen; the database only appends if
 that still matches, so two racing requests can never both land.
 
-**Ratings.** When a game ends, the `commit_game_update` SQL function stores the result and
-updates both players' Elo ratings (K = 32) and win/loss/draw counts in the same
-transaction. Resigning gives the opponent the win.
+**Clocks.** Every game stores `clock_ms` (each player's remaining time, as of
+`turn_started_at`) and `increment_ms`. The player to move is using up their time from
+`turn_started_at` on, so both sides can work out the clocks without ticking anything on
+the server. When a sow ends a turn, the `commit_game_change` SQL function takes the time
+used off the mover's clock (using the database's own clock), adds the increment and starts
+the other clock. The game function checks the mover's clock before every move (allowing 5
+seconds for network delay) and refuses a late move as a loss on time; a `timeout` request
+from either browser ends a game whose clock ran out. The time controls live in
+`src/online/turnClock.ts`.
+
+**Ranked matches.** A `matches` row holds players A (creator) and B, the colour A plays in
+game 1, the points (in half-points) and the result. Joining a ranked game starts its match
+(`start_game`). When a ranked game ends, the game function works out what happens next in
+TypeScript (`server/game/match.ts`: new score, and either the next game with colours
+swapped and fresh clocks, or the match result) and `commit_game_change` applies it in the
+same transaction as the final move, so a match can never be left between games. The
+finished game's `next_game` points at the new one, and its live update tells both
+browsers.
+
+**Ratings.** Only ranked matches are rated. When a match is decided, `commit_game_change`
+updates both players' Elo ratings (K = 32, scored 1 / ½ / 0 on the match result) and
+win/loss/draw counts in the same transaction. Casual games are unrated. Resigning a game
+gives the opponent that game; conceding a match gives them the match.
 
 **In the browser.** `OnlineCoordinator` owns the session and the current game; the
 `GameController` just shows the moves it is given. Your own move is drawn at once and sent
@@ -519,6 +564,5 @@ This is a playtesting build. Ideas for later:
 - Export the 3D board model (STL/3MF) as a starting point for the printable board
 - Saving and loading games, or sharing a position as text
 - A stronger AI (Monte Carlo tree search or a learned evaluation)
-- Online: move clocks or a "claim the win" option when an opponent stops moving
 - Online: matchmaking (play a random opponent of similar rating) and spectating
 - Online: sign in with Google or GitHub, and password reset

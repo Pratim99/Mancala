@@ -50,10 +50,12 @@ async function playTurn(page) {
 }
 
 try {
+  // Alice starts a ranked match (the default game type) and invites Bob.
   const alice = await newPlayer('alice');
   await alice.goto(BASE);
   await alice.getByRole('button', { name: 'Online' }).click();
   await signUp(alice, 'alice');
+  assert.match(await alice.getByLabel('Game type').locator('option:checked').textContent(), /^Ranked match · best of 5 · 10\+5$/);
   await alice.getByRole('button', { name: 'New game', exact: true }).click();
   const invite = await alice.getByLabel('Invite link').inputValue();
   assert.match(invite, /\?game=[A-Z2-9]{6}$/, 'invite link carries a 6-character code');
@@ -61,14 +63,16 @@ try {
   const bob = await newPlayer('bob');
   await bob.goto(invite);
   await signUp(bob, 'bob');
-  await bob.getByRole('button', { name: 'Resign' }).waitFor();
-  await alice.getByRole('button', { name: 'Resign' }).waitFor();
+  await bob.getByRole('button', { name: 'Resign game' }).waitFor();
+  await alice.getByRole('button', { name: 'Resign game' }).waitFor();
 
+  // Both see game 1 of the match, the 0–0 score and Dark's 10-minute clock running.
+  await alice.getByText('Ranked match · game 1 of 5 · 10+5').waitFor();
+  await bob.getByText(`alice_${tag} 0 – 0 bob_${tag}`).waitFor();
+  await alice.getByText(/^Your turn · (10:00|9:\d\d) left$/).waitFor();
+  await bob.getByText(/^Dark's turn · (10:00|9:\d\d) left$/).waitFor();
   // Bob (Light) must not be able to act on Alice's turn.
   assert.equal(await bob.locator('rect.hit.clickable').count(), 0, 'no clickable cells on the opponent\'s turn');
-  // Both see Dark's 5-minute turn clock counting down.
-  await alice.getByText(/^Your turn · [45]:\d\d left$/).waitFor();
-  await bob.getByText(/^Dark's turn · [45]:\d\d left$/).waitFor();
 
   for (let turn = 0; turn < 4; turn++) await playTurn(turn % 2 === 0 ? alice : bob);
   await alice.waitForTimeout(1000);
@@ -76,23 +80,40 @@ try {
   const logB = await moveLog(bob);
   assert.equal(logA.length, 4, 'four turns in Alice\'s log');
   assert.deepEqual(logB, logA, 'both players see the same moves');
+  // Each finished turn added the 5-second increment: Dark's clock is not running now and shows more than 9 minutes.
+  assert.match(await bob.locator('[data-clock=Dark]').textContent(), /^(10:0\d|9:\d\d)$/);
 
   // A reload resumes the same game from the server.
   await bob.reload();
-  await bob.getByRole('button', { name: 'Resign' }).waitFor();
+  await bob.getByRole('button', { name: 'Resign game' }).waitFor();
   await bob.waitForTimeout(500);
   assert.deepEqual(await moveLog(bob), logA, 'the game is restored after a reload');
 
-  // Resigning ends the game for both and moves the ratings by 16.
-  await bob.getByRole('button', { name: 'Resign' }).click();
-  await bob.getByRole('button', { name: 'Confirm resign' }).click();
+  // Bob resigns game 1: the match goes on to game 2 with colours swapped, and nobody's rating moves yet.
+  await bob.getByRole('button', { name: 'Resign game' }).click();
+  await bob.getByRole('button', { name: 'Confirm resign game' }).click();
   await alice.getByRole('heading', { name: 'You win' }).waitFor();
-  await alice.getByText('Dark · 1200 (+16)').waitFor();
-  await bob.getByText('Light · 1200 (-16)').waitFor();
-
   await alice.getByRole('button', { name: 'View board' }).click();
-  await alice.getByRole('button', { name: 'Back to lobby' }).click();
-  await alice.getByText('Rating 1216 · 1–0–0').waitFor();
+  await alice.getByText(`alice_${tag} 1 – 0 bob_${tag}`).waitFor();
+  await alice.getByText('Game 2 of the match has started; you play Light. Your clock runs from now.').waitFor();
+  await alice.getByText('Dark · 1200').waitFor();
+  await bob.getByRole('button', { name: 'Play game 2' }).click();
+  await alice.getByRole('button', { name: 'Play game 2' }).click();
+  await bob.getByText('Ranked match · game 2 of 5 · 10+5').waitFor();
+  await bob.getByText(/^Your turn · (10:00|9:\d\d) left$/).waitFor();
+  await alice.getByText(/^Dark's turn · (10:00|9:\d\d) left$/).waitFor();
+  assert.equal(await alice.locator('rect.hit.clickable').count(), 0, 'Alice is Light in game 2 and waits');
+
+  // Alice concedes the match at 1–1: Bob wins it, and only now are ratings moved, once.
+  await alice.getByRole('button', { name: 'Concede match' }).click();
+  await alice.getByRole('button', { name: 'Confirm concede match' }).click();
+  await bob.getByRole('heading', { name: 'You win' }).waitFor();
+  await bob.getByRole('button', { name: 'View board' }).click();
+  await bob.getByText(`You won the match: alice_${tag} conceded at 1–1. Rating +16.`).waitFor();
+  await alice.getByText(`bob_${tag} won the match: you conceded at 1–1. Rating -16.`).waitFor();
+
+  await bob.getByRole('button', { name: 'Back to lobby' }).click();
+  await bob.getByText('Rating 1216 · 1–0–0').waitFor();
 
   assert.deepEqual(pageErrors, [], 'no errors in either browser console');
   console.log('online e2e: passed');

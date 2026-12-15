@@ -8,6 +8,7 @@
  */
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { OnlineConfig } from './config';
+import type { OnlineMatch } from './match';
 import type { GameErrorCode, GameRequest, GameResponse, OnlineGame, Profile } from './protocol';
 
 /** The signed-in account. */
@@ -51,6 +52,8 @@ export interface OnlineBackend {
   myOpenGames(limit: number): Promise<OnlineGame[]>;
   /** Loads one game, or null. */
   getGame(id: string): Promise<OnlineGame | null>;
+  /** Loads one ranked match (score, players, result), or null. */
+  getMatch(id: string): Promise<OnlineMatch | null>;
   /** Sends a request to the game server function and returns the updated game. */
   send(req: GameRequest): Promise<OnlineGame>;
   /**
@@ -93,7 +96,8 @@ export async function createSupabaseBackend(config: OnlineConfig): Promise<Onlin
  * The columns of `games` a browser may read: every column except the private
  * invite code (the database refuses `select *` on games from browsers).
  */
-const GAME_COLUMNS = 'id, status, dark, light, created_by, moves, move_count, to_move, turn_started_at, result, rating_delta, created_at, updated_at';
+const GAME_COLUMNS = 'id, status, dark, light, created_by, moves, move_count, to_move, turn_started_at, mode, clock_ms, increment_ms, '
+  + 'match_id, match_game, next_game, result, rating_delta, created_at, updated_at';
 
 /** OnlineBackend over a Supabase project (auth, PostgREST, Edge Function, Realtime). */
 class SupabaseBackend implements OnlineBackend {
@@ -197,6 +201,13 @@ class SupabaseBackend implements OnlineBackend {
     const { data, error } = await this.client.from('games').select(GAME_COLUMNS).eq('id', id).maybeSingle();
     readError(error);
     return data ? this.withCode(data as unknown as OnlineGame) : null;
+  }
+
+  /** Reads one match. */
+  async getMatch(id: string): Promise<OnlineMatch | null> {
+    const { data, error } = await this.client.from('matches').select('*').eq('id', id).maybeSingle();
+    readError(error);
+    return (data as OnlineMatch | null) ?? null;
   }
 
   /**
