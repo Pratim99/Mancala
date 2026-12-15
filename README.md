@@ -85,7 +85,9 @@ game's first name, Five Wells; the rules are the same).
 
 ### Playing online
 
-- Choose **Online**, then sign in or create an account (email, password, username).
+- Press **Sign in to play online** under the title (or choose the **Online** mode), then sign
+  in or create an account (email, password, username). Once signed in, that button shows
+  your username and rating and takes you back to your online lobby.
 - **New game** creates a game and shows an **invite link** (and a 6-letter code). Send it
   to your opponent; the game starts as soon as they open it and sign in. Anyone can also
   type the code into **Join**.

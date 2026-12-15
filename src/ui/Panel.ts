@@ -38,6 +38,8 @@ export interface PanelHandlers {
   onNewGame(): void;
   onUndo(): void;
   onSettingsChange(settings: Settings): void;
+  /** The account button in the header was pressed (sign in, or open your online lobby). */
+  onAccount(): void;
 }
 
 /** DOM handles for one player's score card. */
@@ -83,6 +85,8 @@ export class Panel {
   private readonly cards: [PlayerCard, PlayerCard];
   private readonly undoBtn: HTMLButtonElement;
   private readonly localButtons: HTMLElement;
+  /** Header button showing who is signed in ("Sign in to play online" when nobody is); null without online play. */
+  private readonly accountBtn: HTMLButtonElement | null;
   /** Empty container the online coordinator fills with its card (hidden outside online mode). */
   readonly onlineHost: HTMLElement;
   /** Empty container the online coordinator fills with the leaderboard (hidden outside online mode). */
@@ -101,10 +105,16 @@ export class Panel {
    */
   constructor(root: HTMLElement, private readonly handlers: PanelHandlers, onlineAvailable = false) {
     clearChildren(root);
+    this.accountBtn = onlineAvailable
+      ? htmlEl('button', { type: 'button', class: 'btn-ghost mx-auto mt-2 flex items-center gap-2 text-sm' })
+      : null;
+    this.accountBtn?.addEventListener('click', () => this.handlers.onAccount());
+    this.setAccount(null);
     root.append(
-      htmlEl('header', { class: 'pt-1 text-center' }, [
+      htmlEl('header', { class: 'flex flex-col pt-1 text-center' }, [
         htmlEl('h1', { class: 'm-0' }, [createWordmark()]),
         htmlEl('p', { class: 'mt-0.5 font-serif text-[0.95rem] italic tracking-wide text-ink-dim' }, [`❧ ${GAME_TAGLINE} ❧`]),
+        ...(this.accountBtn ? [this.accountBtn] : []),
       ]),
     );
 
@@ -300,6 +310,25 @@ export class Panel {
     const newest = this.logList.lastElementChild;
     if (newest && lines.length > 0) {
       void animateEl(newest, { opacity: [0, 1], transform: ['translateX(-6px)', 'none'] }, { duration: 0.25 });
+    }
+  }
+
+  /**
+   * Updates the header's account button: the signed-in username (and rating,
+   * when known), or an invitation to sign in when `name` is null.
+   */
+  setAccount(name: string | null, rating?: number): void {
+    const btn = this.accountBtn;
+    if (!btn) return;
+    clearChildren(btn);
+    btn.append(htmlEl('span', { class: 'text-gold', 'aria-hidden': 'true' }, ['◉']));
+    if (name === null) {
+      btn.append('Sign in to play online');
+      btn.title = 'Create an account or sign in to play people online and join the leaderboard';
+    } else {
+      btn.append(htmlEl('span', { class: 'text-ink' }, [name]));
+      if (rating !== undefined) btn.append(htmlEl('span', { class: 'tabular-nums text-ink-faint' }, [String(rating)]));
+      btn.title = 'Your online lobby, games and leaderboard';
     }
   }
 

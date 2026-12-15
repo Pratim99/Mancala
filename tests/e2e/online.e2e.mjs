@@ -52,8 +52,10 @@ async function playTurn(page) {
 try {
   const alice = await newPlayer('alice');
   await alice.goto(BASE);
-  await alice.getByRole('button', { name: 'Online' }).click();
+  // The header's account button is the visible way in: it opens the sign-in form.
+  await alice.getByRole('button', { name: 'Sign in to play online' }).click();
   await signUp(alice, 'alice');
+  await alice.getByRole('button', { name: `alice_${tag} 1200` }).waitFor();
   await alice.getByRole('button', { name: 'New game', exact: true }).click();
   const invite = await alice.getByLabel('Invite link').inputValue();
   assert.match(invite, /\?game=[A-Z2-9]{6}$/, 'invite link carries a 6-character code');
