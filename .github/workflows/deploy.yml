@@ -32,27 +32,35 @@ jobs:
   backend:
     runs-on: ubuntu-latest
     env:
-      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
-      SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
-      PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
+      # Only whether Supabase is set up; the secrets themselves are handed to
+      # the one step that needs them, so `npm ci` install scripts and the
+      # tests never see them.
+      CONFIGURED: ${{ secrets.SUPABASE_ACCESS_TOKEN != '' && vars.SUPABASE_PROJECT_REF != '' }}
     steps:
       - uses: actions/checkout@v4
-        if: env.SUPABASE_ACCESS_TOKEN != '' && env.PROJECT_REF != ''
+        if: env.CONFIGURED == 'true'
       - uses: actions/setup-node@v4
-        if: env.SUPABASE_ACCESS_TOKEN != '' && env.PROJECT_REF != ''
+        if: env.CONFIGURED == 'true'
         with:
           node-version: 22
           cache: npm
-      - name: Deploy database and server function
-        if: env.SUPABASE_ACCESS_TOKEN != '' && env.PROJECT_REF != ''
+      - name: Install, test and bundle the server function
+        if: env.CONFIGURED == 'true'
         run: |
           npm ci
           npm test
           npm run build:functions
+      - name: Deploy database and server function
+        if: env.CONFIGURED == 'true'
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+          PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
+        run: |
           npx supabase db push --remote="$PROJECT_REF" --password "$SUPABASE_DB_PASSWORD" --yes
           npx supabase functions deploy game --remote="$PROJECT_REF" --use-api --no-verify-jwt --yes
       - name: Skipped (Supabase not configured)
-        if: env.SUPABASE_ACCESS_TOKEN == '' || env.PROJECT_REF == ''
+        if: env.CONFIGURED != 'true'
         run: echo "Supabase secrets are not set; online play stays hidden."
 
   build:

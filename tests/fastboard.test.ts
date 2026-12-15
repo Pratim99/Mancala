@@ -5,8 +5,8 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
-  CELL_COUNT, applyMove, legalSows, newGame, ownerOf, squaresOwned, wellsOwned,
-  type GameState, type Player,
+  CELL_COUNT, applyMove, legalPlacements, legalSows, newGame, ownerOf, squaresOwned, wellsOwned,
+  type GameState, type PlaceMove, type Player,
 } from '../src/core';
 import {
   FastBoard, NO_RESULT, DRAW, PH_OVER, PH_PLACE, PH_SOW, MAX_TURNS, encodeTurn, sowCodeOf, turnToMoves,
@@ -52,6 +52,11 @@ describe('FastBoard mirrors the core engine', () => {
         const n = f.genTurns(buf);
         // The sow-phase turn count must match legalSows exactly.
         if (s.phase === 'sow') expect(n).toBe(legalSows(s).length);
+        // Place-phase turns must start on exactly the engine's legal placements.
+        if (s.phase === 'place') {
+          const cells = new Set(Array.from(buf.subarray(0, n), (c) => (turnToMoves(c).place as PlaceMove).cell));
+          expect([...cells].sort((a, b) => a - b)).toEqual(legalPlacements(s).sort((a, b) => a - b));
+        }
         const code = buf[Math.floor(rng() * n)];
         const before = snap(f);
         f.applyTurn(code);

@@ -279,6 +279,8 @@ export class OnlineCoordinator implements OnlineActions {
     const prev = this.game;
     if (!this.active || (prev && prev.id !== next.id)) return;
     if (!force && !isNewer(next, prev)) return;
+    // Live updates and table reads carry no invite code; keep the one we have.
+    if (!next.code && prev?.code) next = { ...next, code: prev.code };
     this.game = next;
     const justEnded = prev?.status === 'active' && next.status === 'finished';
 
@@ -434,9 +436,9 @@ export class OnlineCoordinator implements OnlineActions {
   }
 }
 
-/** The shareable link for an invite code (this page with ?game=CODE). */
-function inviteUrl(code: string): string {
-  return `${location.origin}${location.pathname}?game=${code}`;
+/** The shareable link for an invite code (this page with ?game=CODE), or null while the code is unknown. */
+function inviteUrl(code: string): string | null {
+  return code ? `${location.origin}${location.pathname}?game=${code}` : null;
 }
 
 /** Reads the remembered current game id. */

@@ -43,7 +43,8 @@ export interface GameModel {
   side: Player | null;
   /** Profiles of the Dark and Light players (null for an open seat or while loading). */
   players: [Profile | null, Profile | null];
-  inviteUrl: string;
+  /** The shareable invite link, or null when the invite code is not known. */
+  inviteUrl: string | null;
 }
 
 /** The line under the human check for each of its states (null: no line). */
@@ -217,12 +218,13 @@ export class OnlineView {
       ]);
     })));
 
-    if (game.status === 'waiting') {
-      const link = htmlEl('input', { type: 'text', readonly: '', value: model.inviteUrl, class: `${INPUT} min-w-0 flex-1`, 'aria-label': 'Invite link' });
+    if (game.status === 'waiting' && model.inviteUrl && game.code) {
+      const inviteUrl = model.inviteUrl;
+      const link = htmlEl('input', { type: 'text', readonly: '', value: inviteUrl, class: `${INPUT} min-w-0 flex-1`, 'aria-label': 'Invite link' });
       const copy = htmlEl('button', { type: 'button', class: 'btn' }, ['Copy']);
       copy.addEventListener('click', () => {
         link.select();
-        void navigator.clipboard?.writeText(model.inviteUrl).then(() => { copy.textContent = 'Copied'; }, () => {});
+        void navigator.clipboard?.writeText(inviteUrl).then(() => { copy.textContent = 'Copied'; }, () => {});
       });
       rows.push(
         htmlEl('p', { class: 'text-sm text-ink-dim' }, [
@@ -304,7 +306,7 @@ export class OnlineView {
   private openGameRow(item: OpenGameItem): HTMLElement {
     const { game } = item;
     const text = game.status === 'waiting'
-      ? `Waiting for an opponent · code ${game.code}`
+      ? `Waiting for an opponent${game.code ? ` · code ${game.code}` : ''}`
       : `vs ${item.opponent ?? '…'} · ${item.yourTurn ? 'your turn' : 'their turn'}`;
     const resume = this.button('Open', () => this.actions.resumeGame(game.id));
     resume.classList.add('px-3', 'py-1', 'text-sm');
