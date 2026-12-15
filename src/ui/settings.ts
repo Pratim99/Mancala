@@ -1,12 +1,13 @@
 /**
  * Game-mode settings shared by the controller and the side panel:
- * hot-seat or versus the computer, which side the human plays, AI strength.
+ * hot-seat, versus the computer or online, which side the human plays
+ * against the computer, and AI strength.
  */
 import type { Player } from '../core';
 import type { AiLevel } from '../ai/client';
 
-/** How the two seats are filled. */
-export type GameMode = 'hotseat' | 'ai';
+/** How the two seats are filled: both at this screen, versus the computer, or against a player online. */
+export type GameMode = 'hotseat' | 'ai' | 'online';
 
 /** User-selectable options for the current session. */
 export interface Settings {
