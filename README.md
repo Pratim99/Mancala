@@ -34,6 +34,7 @@ Other scripts:
 | `npm test` | Run the Vitest suite (about 5 seconds) |
 | `npm run typecheck` | Run the TypeScript compiler in strict mode, no output |
 | `npm run build:functions` | Bundle the online server function for Supabase |
+| `npm run test:e2e` | Two-browser online test (needs the local Supabase stack and `npm run dev`) |
 
 The built site in `dist/` is plain static files, so it can be hosted anywhere. This repo
 publishes it automatically: `.github/workflows/deploy.yml` runs the tests, builds, and
@@ -185,9 +186,11 @@ five-wells/
     │   ├── turnstile.test.ts   The human check: tokens, single use, expiry, script loading
     │   ├── memoryStore.ts      In-memory GameStore used by the unit tests
     │   ├── memoryRateLimiter.ts  In-memory RateLimiter with a controllable clock
-    │   └── supabase.integration.test.ts  Full online game against a real Supabase stack (opt-in)
+    │   └── supabase.integration.test.ts  Full online game against a real Supabase stack
     ├── deploy/
     │   └── headers.test.ts     The generated security headers allow exactly what the build uses
+    ├── e2e/
+    │   └── online.e2e.mjs      Two browsers play an online game through the real UI
     ├── bench.test.ts       Optional match benchmark (BENCH=1)
     ├── ttbench.test.ts     Optional search-speed benchmark (BENCH=1)
     └── helpers.ts          Test helpers to build positions and play games
@@ -447,8 +450,15 @@ cp .env.example .env.local     # then paste the publishable key that `start` pri
 npm run dev
 ```
 
-Accounts created locally need no email confirmation. To run the end-to-end online test:
-`SUPABASE_TEST_URL=http://127.0.0.1:54321 SUPABASE_TEST_ANON_KEY=<key> npx vitest run tests/online`.
+Accounts created locally need no email confirmation. With the stack and `npm run dev` running:
+
+- Online integration test (real database, auth, realtime and server function):
+  `SUPABASE_TEST_URL=http://127.0.0.1:54321 SUPABASE_TEST_ANON_KEY=<key> npx vitest run tests/online`
+- Two-browser end-to-end test through the real UI: `npm run test:e2e`
+
+Both also run automatically on every pull request (`.github/workflows/test.yml`), against a
+fresh local Supabase stack. In CI the integration test is required, so it fails instead of
+skipping if the stack's settings are missing. Nothing in these tests is mocked.
 
 ### Cloudflare: setup
 

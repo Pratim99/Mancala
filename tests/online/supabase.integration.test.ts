@@ -2,7 +2,8 @@
  * End-to-end test against a real Supabase stack: accounts, the game server
  * function, row-level security, ratings and live broadcasts.
  *
- * Skipped unless SUPABASE_TEST_URL and SUPABASE_TEST_ANON_KEY are set. To run:
+ * Skipped unless SUPABASE_TEST_URL and SUPABASE_TEST_ANON_KEY are set (CI sets
+ * them, plus SUPABASE_TEST_REQUIRED so it can never skip silently). To run:
  *   npm run build:functions && npx supabase start
  *   SUPABASE_TEST_URL=http://127.0.0.1:54321 SUPABASE_TEST_ANON_KEY=<anon key> npx vitest run tests/online
  */
@@ -15,6 +16,11 @@ import { replay, type OnlineGame } from '../../src/online/protocol';
 
 const url = import.meta.env.SUPABASE_TEST_URL as string | undefined;
 const anonKey = import.meta.env.SUPABASE_TEST_ANON_KEY as string | undefined;
+
+// In CI the stack is always started, so a missing setting must fail loudly instead of skipping.
+if (import.meta.env.SUPABASE_TEST_REQUIRED && (!url || !anonKey)) {
+  throw new Error('SUPABASE_TEST_REQUIRED is set but SUPABASE_TEST_URL / SUPABASE_TEST_ANON_KEY are missing.');
+}
 
 /** Creates a backend signed in as a brand-new account. */
 async function newPlayer(name: string): Promise<OnlineBackend> {
