@@ -8,7 +8,7 @@
 # Repository settings used (Settings > Secrets and variables > Actions):
 #   Variables: SUPABASE_PROJECT_REF, VITE_SUPABASE_URL, VITE_SUPABASE_ANON_KEY,
 #              VITE_TURNSTILE_SITE_KEY, CLOUDFLARE_ACCOUNT_ID,
-#              CLOUDFLARE_PAGES_PROJECT (optional, default "five-wells")
+#              CLOUDFLARE_PAGES_PROJECT (optional, default "sown")
 #   Secrets:   SUPABASE_ACCESS_TOKEN, SUPABASE_DB_PASSWORD, CLOUDFLARE_API_TOKEN
 # Without the Supabase settings the site still deploys, with online play hidden.
 name: Deploy
@@ -104,7 +104,7 @@ jobs:
     env:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
-      PROJECT: ${{ vars.CLOUDFLARE_PAGES_PROJECT || 'five-wells' }}
+      PROJECT: ${{ vars.CLOUDFLARE_PAGES_PROJECT || 'sown' }}
     steps:
       # The checkout gives wrangler-action a package.json to install wrangler next to.
       - uses: actions/checkout@v4

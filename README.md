@@ -456,7 +456,7 @@ One-time steps for the repository owner. Until steps 4 and 5 are done the site k
 deploying to GitHub Pages, and until steps 1 to 3 are done sign-in has no human check.
 
 1. Create a free Cloudflare account. In the dashboard open **Turnstile > Add widget**:
-   name it "Five Wells", add the hostnames the game is served from (`five-wells.pages.dev`,
+   name it "Sown", add the hostnames the game is served from (`sown.pages.dev`,
    `pratim99.github.io`, `localhost` for development, and any custom domain), choose
    **Managed** mode, and create it. Note the **site key** and the **secret key**.
 2. In Supabase, open *Authentication > Attack Protection* (Bot and Abuse Protection), turn
@@ -468,13 +468,13 @@ deploying to GitHub Pages, and until steps 1 to 3 are done sign-in has no human 
    permission **Account > Cloudflare Pages > Edit**. Copy your **Account ID** from the
    dashboard's account home (right-hand side, or the URL).
 5. In GitHub add the secret `CLOUDFLARE_API_TOKEN` and the variable `CLOUDFLARE_ACCOUNT_ID`
-   (optional: `CLOUDFLARE_PAGES_PROJECT`, default `five-wells`).
+   (optional: `CLOUDFLARE_PAGES_PROJECT`, default `sown`).
 6. Re-run the *Deploy* workflow. The first run creates the Pages project; the job shows
-   the address (normally `https://five-wells.pages.dev`).
+   the address (`https://sown.pages.dev`, or a suffixed name if that one is taken).
 7. In Supabase *Authentication > URL Configuration*, set **Site URL** to the new address
    and add it under **Redirect URLs**, so confirmation emails link to the right place.
 
-Later, a custom domain can be added under *Workers & Pages > five-wells > Custom domains*
+Later, a custom domain can be added under *Workers & Pages > sown > Custom domains*
 (add it to the Turnstile widget's hostnames too). With the domain on Cloudflare, its
 dashboard also offers WAF and rate-limiting rules in front of the whole site.
 
