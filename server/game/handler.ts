@@ -4,6 +4,7 @@
  * service and its result into a JSON Response. Runtime-neutral (standard
  * Request/Response only), so it runs in Deno on Supabase and in Vitest.
  */
+import { claimTimeout } from './timeout';
 import { parseMove, type GameErrorCode, type GameRequest, type GameResponse } from '../../src/online/protocol';
 import { RATE_LIMITS, checkRateLimits, type RateBucket, type RateLimiter } from './rateLimit';
 import { ServiceError, cancelGame, createGame, joinGame, playMove, resign, type GameStore } from './service';
@@ -87,6 +88,7 @@ export function parseRequest(body: unknown): GameRequest | null {
     }
     case 'resign':
     case 'cancel':
+    case 'timeout':
       return isId(b.gameId) ? { action: b.action, gameId: b.gameId } : null;
     default:
       return null;
@@ -101,6 +103,7 @@ function dispatch(store: GameStore, userId: string, req: GameRequest) {
     case 'move': return playMove(store, userId, req.gameId, req.seq, req.move);
     case 'resign': return resign(store, userId, req.gameId);
     case 'cancel': return cancelGame(store, userId, req.gameId);
+    case 'timeout': return claimTimeout(store, userId, req.gameId);
   }
 }
 

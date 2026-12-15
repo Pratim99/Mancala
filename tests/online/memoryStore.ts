@@ -17,7 +17,7 @@ export class MemoryStore implements GameStore {
     if ([...this.games.values()].some((g) => g.code === game.code)) return 'code_taken';
     const now = new Date().toISOString();
     const row: OnlineGame = {
-      id: `g${this.nextId++}`, status: 'waiting', moves: [], move_count: 0, to_move: 0,
+      id: `g${this.nextId++}`, status: 'waiting', moves: [], move_count: 0, to_move: 0, turn_started_at: now,
       result: null, rating_delta: null, created_at: now, updated_at: now, ...game,
     };
     this.games.set(row.id, row);
@@ -42,6 +42,7 @@ export class MemoryStore implements GameStore {
     if (!g || g.status !== 'waiting' || g[seat] !== null) return null;
     g[seat] = userId;
     g.status = 'active';
+    g.turn_started_at = new Date().toISOString();
     return structuredClone(g);
   }
 
@@ -52,6 +53,8 @@ export class MemoryStore implements GameStore {
     if (move) {
       g.moves.push(move);
       g.move_count++;
+      // A sow completes a turn and starts the next player's clock.
+      if (move.kind === 'sow') g.turn_started_at = new Date().toISOString();
     }
     g.to_move = toMove;
     if (result) {

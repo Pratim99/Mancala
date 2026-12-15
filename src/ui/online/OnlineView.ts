@@ -36,6 +36,16 @@ export interface LobbyModel {
   openGames: OpenGameItem[];
 }
 
+/** The turn clock of an active game, as shown in the card. */
+export interface TurnClock {
+  /** The side whose turn it is. */
+  toMove: Player;
+  /** True when it is the local player's turn. */
+  yours: boolean;
+  /** Milliseconds left this turn (negative once it has run out). */
+  msLeft: number;
+}
+
 /** Everything the in-game screen shows. */
 export interface GameModel {
   game: OnlineGame;
@@ -67,6 +77,8 @@ const HEADING = 'mb-2 font-serif text-base tracking-[0.08em] text-gold [font-var
 /** Renders the online and leaderboard cards. */
 export class OnlineView {
   private readonly body: HTMLElement;
+  /** The turn-clock line of the active game card, or null when no game is active. */
+  private clock: HTMLElement | null = null;
   private readonly message: HTMLElement;
   private readonly board: HTMLOListElement;
   /** Set while a resign needs a second click to confirm (no browser dialogs). */
@@ -201,6 +213,7 @@ export class OnlineView {
   showGame(model: GameModel): void {
     const { game, side, players } = model;
     this.resignArmed = false;
+    this.clock = null;
     const rows: HTMLElement[] = [];
 
     rows.push(htmlEl('div', { class: 'grid grid-cols-2 gap-2 text-sm' }, [0, 1].map((p) => {
@@ -236,6 +249,8 @@ export class OnlineView {
         this.button('Cancel game', () => this.actions.cancelGame()),
       );
     } else if (game.status === 'active') {
+      this.clock = htmlEl('p', { class: 'text-sm tabular-nums text-ink-dim', 'aria-live': 'off' });
+      rows.push(this.clock);
       const buttons: HTMLElement[] = [this.button('Lobby', () => this.actions.backToLobby(), 'Leave this screen; the game stays open')];
       if (side !== null) {
         const resign = this.button('Resign', () => {
@@ -257,6 +272,24 @@ export class OnlineView {
       );
     }
     this.setBody(rows);
+  }
+
+  /**
+   * Shows how long the player to move has left this turn, e.g. "Your turn ·
+   * 4:32 left". Turns gold under a minute. `null` clears it.
+   */
+  showClock(clock: TurnClock | null): void {
+    if (!this.clock) return;
+    if (!clock) {
+      this.clock.textContent = '';
+      return;
+    }
+    const secs = Math.max(0, Math.ceil(clock.msLeft / 1000));
+    const time = `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`;
+    const who = clock.yours ? 'Your turn' : `${PLAYER_NAMES[clock.toMove]}'s turn`;
+    this.clock.textContent = secs > 0 ? `${who} · ${time} left` : `${who} · time is up`;
+    this.clock.classList.toggle('text-gold-hi', secs < 60);
+    this.clock.classList.toggle('text-ink-dim', secs >= 60);
   }
 
   /** Fills the leaderboard; `meId` highlights the signed-in player. */
@@ -329,6 +362,8 @@ export function describeEnd(game: OnlineGame, side: Player | null, players: [Pro
   if (!r) return 'This game is over.';
   if (r.winner === null) return 'The game ended in a draw.';
   const winner = side === r.winner ? 'You' : players[r.winner]?.username ?? PLAYER_NAMES[r.winner];
-  const how = r.reason === 'resign' ? 'by resignation' : r.reason === 'wells' ? 'by holding 5 wells' : 'on the final count';
+  const how = r.reason === 'resign' ? 'by resignation'
+    : r.reason === 'timeout' ? 'on time (the turn clock ran out)'
+      : r.reason === 'wells' ? 'by holding 5 wells' : 'on the final count';
   return `${winner} won ${how}.`;
 }

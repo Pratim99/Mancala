@@ -46,10 +46,11 @@ export function supabaseStore(db: SupabaseClient): GameStore {
     /** Loads a game by invite code. */
     getGameByCode: (code) => getBy('code', code),
 
-    /** Fills the open seat and starts the game, guarded so only one joiner can win the race. */
+    /** Fills the open seat and starts the game and its turn clock, guarded so only one joiner can win the race. */
     async seatPlayer(id: string, seat: 'dark' | 'light', userId: string) {
+      const now = new Date().toISOString();
       const { data, error } = await db.from('games')
-        .update({ [seat]: userId, status: 'active', updated_at: new Date().toISOString() })
+        .update({ [seat]: userId, status: 'active', updated_at: now, turn_started_at: now })
         .eq('id', id).eq('status', 'waiting').is(seat, null)
         .select('*').maybeSingle();
       check(error);

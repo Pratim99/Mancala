@@ -93,7 +93,7 @@ export async function createSupabaseBackend(config: OnlineConfig): Promise<Onlin
  * The columns of `games` a browser may read: every column except the private
  * invite code (the database refuses `select *` on games from browsers).
  */
-const GAME_COLUMNS = 'id, status, dark, light, created_by, moves, move_count, to_move, result, rating_delta, created_at, updated_at';
+const GAME_COLUMNS = 'id, status, dark, light, created_by, moves, move_count, to_move, turn_started_at, result, rating_delta, created_at, updated_at';
 
 /** OnlineBackend over a Supabase project (auth, PostgREST, Edge Function, Realtime). */
 class SupabaseBackend implements OnlineBackend {

@@ -96,6 +96,9 @@ game's first name, Five Wells; the rules are the same).
   tab, reload, or switch devices: the lobby lists your unfinished games under *Your games*.
 - **Resign** (asks for a second click to confirm) ends the game. **Lobby** leaves the
   screen without ending the game.
+- Each player has **5 minutes per turn** (placement and sow together); the card counts
+  down. Run out and you lose on time: the server refuses a late move, and either
+  player's browser ends the game when the clock hits zero, so leaving cannot stall it.
 - Every finished online game is **ranked**: both players' Elo ratings change (everyone
   starts at 1200) and the **Leaderboard** card shows the top 10. Your rating and
   win–loss–draw record are shown in the lobby.
