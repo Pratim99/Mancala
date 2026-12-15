@@ -3,11 +3,17 @@
  * GameState, the list of turn-start states used for undo, the move log, the
  * sow selection / preview, and runs the computer's turns. It translates
  * BoardView and Panel events into rules-engine calls and redraws both.
+ *
+ * In online mode the OnlineCoordinator (ui/online) owns the connection; this
+ * controller only shows the game it is given (OnlineBoard), animates the
+ * opponent's moves as they arrive, and reports the local player's moves.
  */
 import {
   DIRECTIONS, RING_CELLS, applyMove, isLegal, isRing, legalMoves, legalSows, newGame, opponent, sowPath,
   type Cell, type GameState, type Move, type SowMove,
 } from '../core';
+import { ONLINE_CONFIG } from '../online/config';
+import { sameMove } from '../online/protocol';
 import { requestAiMove } from '../ai/client';
 import { BoardSwitcher } from './board/BoardSwitcher';
 import { EMPTY_OVERLAY, type ArrowSpec, type OverlaySpec } from './board/types';
@@ -15,6 +21,7 @@ import { sleep } from './dom';
 import { EndBanner } from './EndBanner';
 import { formatPass, formatSow, formatTurn, resultText } from './notation';
 import { Panel } from './Panel';
+import { OnlineCoordinator, type OnlineBoard, type OnlineSeat } from './online/OnlineCoordinator';
 import { DEFAULT_SETTINGS, isComputer, type Settings } from './settings';
 
 /** One completed turn, as recorded for the log and the last-move marks. */
@@ -41,7 +48,7 @@ const AI_MIN_DELAY_MS = 380;
 const SETTINGS_KEY = 'five-wells.settings';
 
 /** Coordinates the board, panel, rules engine and AI for one browser session. */
-export class GameController {
+export class GameController implements OnlineBoard {
   private readonly view: BoardSwitcher;
   private readonly panel: Panel;
   private readonly banner: EndBanner;
@@ -56,6 +63,17 @@ export class GameController {
   private logLines: string[][] = [];
   /** Ring cell the current player placed on this turn, for the log. */
   private placedThisTurn: Cell | null = null;
+  /** Every half-move since the opening position; replaced (never mutated) on change. */
+  private halfMoves: Move[] = [];
+  /** halfMoves.length at each entry of turnStarts, so Undo can trim halfMoves too. */
+  private turnStartCounts: number[] = [0];
+
+  /** Created the first time online mode is chosen (keeps the online code off the start-up path). */
+  private onlineCoordinator: OnlineCoordinator | null = null;
+  /** The local player's seat while an online game is on the board, else null. */
+  private online: OnlineSeat | null = null;
+  /** The newest server move list that arrived while the board was busy animating. */
+  private pendingSync: Move[] | null = null;
 
   private selected: Cell | null = null;
   private preview: number | null = null;
@@ -77,13 +95,20 @@ export class GameController {
       onArrowHover: (dir) => this.onArrowHover(dir),
       onBackgroundClick: () => this.clearSelection(),
     }, hosts.boardTools);
-    this.banner = new EndBanner(hosts.board, () => this.newGame());
+    this.banner = new EndBanner(hosts.board, () => this.playAgain());
     this.panel = new Panel(hosts.panel, {
       onNewGame: () => this.newGame(),
       onUndo: () => this.undo(),
       onSettingsChange: (s) => this.changeSettings(s),
-    });
+    }, ONLINE_CONFIG !== null);
     window.addEventListener('keydown', (e) => this.onKey(e));
+    // An invite link (?game=CODE) opens online play straight away.
+    const invite = new URLSearchParams(location.search).get('game');
+    if (ONLINE_CONFIG && invite && this.settings.mode !== 'online') {
+      this.settings = { ...this.settings, mode: 'online' };
+      saveSettings(this.settings);
+    }
+    if (this.settings.mode === 'online') this.startOnline(invite);
     this.renderAll();
     void this.maybeRunAi();
   }
@@ -92,7 +117,9 @@ export class GameController {
 
   /** True if a human may act on the board right now. */
   private get interactive(): boolean {
-    return !this.busy && this.state.phase !== 'over' && !isComputer(this.settings, this.state.toMove);
+    if (this.busy || this.state.phase === 'over') return false;
+    if (this.settings.mode === 'online') return this.online?.canPlay === true && this.online.side === this.state.toMove;
+    return !isComputer(this.settings, this.state.toMove);
   }
 
   /** Cells the mover can sow from in the current state. */
@@ -106,6 +133,7 @@ export class GameController {
    * computer: the latest earlier turn start where the human was to move.
    */
   private undoTarget(): number {
+    if (this.settings.mode === 'online') return -1;
     const last = this.turnStarts.length - 1;
     const atTurnStart = this.state === this.turnStarts[last];
     for (let j = atTurnStart ? last - 1 : last; j >= 0; j--) {
@@ -158,6 +186,7 @@ export class GameController {
       log: this.logLines,
       canUndo: this.undoTarget() >= 0,
       aiThinking: this.aiThinking,
+      online: this.settings.mode === 'online' ? this.online : null,
     });
   }
 
@@ -216,13 +245,19 @@ export class GameController {
 
   // ---------------------------------------------------------------- moves
 
-  /** Plays a human half-move, then lets the computer respond if it is its turn. */
+  /**
+   * Plays a human half-move, then lets the computer respond if it is its turn.
+   * Online, the move is shown at once and sent to the server in the background.
+   */
   private async humanMove(move: Move): Promise<void> {
     if (!isLegal(this.state, move)) return;
+    const seq = this.halfMoves.length;
     const done = await this.play(move);
     if (!done) return;
+    if (this.settings.mode === 'online') this.onlineCoordinator?.sendMove(move, seq);
     this.busy = false;
     this.renderAll();
+    this.flushPendingSync();
     void this.maybeRunAi();
   }
 
@@ -249,6 +284,7 @@ export class GameController {
   /** Records a finished half-move: new state, log line, turn-start history, end banner. */
   private commit(prev: GameState, move: Move, next: GameState): void {
     this.state = next;
+    this.halfMoves = [...this.halfMoves, move];
     if (move.kind === 'place') {
       this.placedThisTurn = move.cell;
       return;
@@ -256,6 +292,7 @@ export class GameController {
     this.records = [...this.records, this.recordTurn(prev, move, next)];
     this.logLines = this.records.map((r) => r.lines);
     this.turnStarts = [...this.turnStarts, next];
+    this.turnStartCounts = [...this.turnStartCounts, this.halfMoves.length];
     this.placedThisTurn = null;
     if (next.result && !prev.result) {
       const text = resultText(next);
@@ -328,17 +365,32 @@ export class GameController {
     this.preview = null;
   }
 
-  /** Starts a fresh game with the current settings. */
-  newGame(): void {
+  /** Clears the board and history back to the opening position (no redraw). */
+  private resetBoard(): void {
     this.cancelPending();
     this.state = newGame();
     this.turnStarts = [this.state];
+    this.turnStartCounts = [0];
+    this.halfMoves = [];
     this.records = [];
     this.logLines = [];
     this.placedThisTurn = null;
+    this.pendingSync = null;
     this.banner.hide();
+  }
+
+  /** Starts a fresh game with the current settings. Online, games are started from the online card instead. */
+  newGame(): void {
+    if (this.settings.mode === 'online') return;
+    this.resetBoard();
     this.renderAll();
     void this.maybeRunAi();
+  }
+
+  /** The end banner's "Play again": a new local game, or back to the online lobby. */
+  private playAgain(): void {
+    if (this.settings.mode === 'online') this.onlineCoordinator?.backToLobby();
+    else this.newGame();
   }
 
   /** Undoes back to the previous decision point (see undoTarget). */
@@ -348,6 +400,8 @@ export class GameController {
     this.cancelPending();
     this.state = this.turnStarts[j];
     this.turnStarts = this.turnStarts.slice(0, j + 1);
+    this.turnStartCounts = this.turnStartCounts.slice(0, j + 1);
+    this.halfMoves = this.halfMoves.slice(0, this.turnStartCounts[j]);
     this.records = this.records.slice(0, j);
     this.logLines = this.records.map((r) => r.lines);
     this.placedThisTurn = null;
@@ -361,12 +415,115 @@ export class GameController {
    * computer turn; changing only the level takes effect on its next request.
    */
   private changeSettings(next: Settings): void {
-    const seatsChanged = next.mode !== this.settings.mode || next.humanSide !== this.settings.humanSide;
+    const prevMode = this.settings.mode;
+    const seatsChanged = next.mode !== prevMode || next.humanSide !== this.settings.humanSide;
     this.settings = next;
     saveSettings(next);
-    if (seatsChanged && this.aiRunning) this.cancelPending();
+    if (next.mode !== prevMode && (next.mode === 'online' || prevMode === 'online')) {
+      // Entering or leaving online play starts from an empty board.
+      if (prevMode === 'online') this.stopOnline();
+      this.resetBoard();
+      if (next.mode === 'online') this.startOnline(null);
+    } else if (seatsChanged && this.aiRunning) {
+      this.cancelPending();
+    }
     this.renderAll();
     void this.maybeRunAi();
+  }
+
+  // ---------------------------------------------------------------- online (OnlineBoard)
+
+  /** Opens the online card, creating the coordinator on first use; `inviteCode` joins a game from a link. */
+  private startOnline(inviteCode: string | null): void {
+    if (!ONLINE_CONFIG) return;
+    this.onlineCoordinator ??= new OnlineCoordinator(ONLINE_CONFIG, this.panel.onlineHost, this.panel.leaderboardHost, this);
+    this.onlineCoordinator.activate(inviteCode);
+  }
+
+  /** Closes the online card and stops following any online game. */
+  private stopOnline(): void {
+    this.onlineCoordinator?.deactivate();
+    this.online = null;
+  }
+
+  /**
+   * Shows an online game: who sits where, and its moves. New moves that
+   * extend the board are animated; a list that disagrees with the board (or
+   * `force`) reloads it instantly. A list that is only behind the board is
+   * ignored: it is an older snapshot and the local move is still on its way.
+   */
+  showOnlineGame(seat: OnlineSeat, moves: Move[], force = false): void {
+    if (this.settings.mode !== 'online') return;
+    this.online = seat;
+    this.syncMoves(moves, force);
+  }
+
+  /** Clears the board when the player leaves an online game (back to the lobby). */
+  clearOnlineGame(): void {
+    this.online = null;
+    this.resetBoard();
+    this.renderAll();
+  }
+
+  /** Shows the end banner, e.g. for a resignation, which the rules engine does not know about. */
+  showResult(title: string, detail: string): void {
+    this.banner.show(title, detail);
+  }
+
+  /** Brings the board in line with `moves` (see showOnlineGame). */
+  private syncMoves(moves: Move[], force: boolean): void {
+    if (this.busy && !force) {
+      this.pendingSync = moves;
+      return;
+    }
+    const local = this.halfMoves;
+    const shared = Math.min(local.length, moves.length);
+    let agree = true;
+    for (let i = 0; i < shared; i++) {
+      if (!sameMove(local[i], moves[i])) {
+        agree = false;
+        break;
+      }
+    }
+    if (!agree || (force && moves.length !== local.length)) this.loadMoves(moves);
+    else if (moves.length > local.length) void this.animateMoves(moves.slice(local.length));
+    else this.renderAll();
+  }
+
+  /** Applies a sync that was held back while the board was busy. */
+  private flushPendingSync(): void {
+    const moves = this.pendingSync;
+    if (moves === null || this.busy) return;
+    this.pendingSync = null;
+    this.syncMoves(moves, false);
+  }
+
+  /** Animates the opponent's new half-moves one by one. */
+  private async animateMoves(extra: Move[]): Promise<void> {
+    for (const move of extra) {
+      if (!isLegal(this.state, move)) {
+        console.error('Server sent a move that is illegal here; reloading the game.', move);
+        this.loadMoves([...this.halfMoves, ...extra]);
+        return;
+      }
+      if (!(await this.play(move))) return;
+    }
+    this.busy = false;
+    this.renderAll();
+    this.flushPendingSync();
+  }
+
+  /** Replays `moves` from the opening position without animation (joining or resyncing a game). */
+  private loadMoves(moves: Move[]): void {
+    this.resetBoard();
+    for (const move of moves) {
+      if (!isLegal(this.state, move)) {
+        console.error('Stopped loading an online game at an illegal move.', move);
+        break;
+      }
+      this.commit(this.state, move, applyMove(this.state, move));
+    }
+    this.renderAll();
   }
 }
 
@@ -377,7 +534,7 @@ function loadSettings(): Settings {
     if (!raw) return DEFAULT_SETTINGS;
     const s = JSON.parse(raw) as Partial<Settings>;
     return {
-      mode: s.mode === 'hotseat' ? 'hotseat' : 'ai',
+      mode: s.mode === 'hotseat' || (s.mode === 'online' && ONLINE_CONFIG) ? s.mode : 'ai',
       humanSide: s.humanSide === 1 ? 1 : 0,
       level: s.level === 'easy' || s.level === 'hard' ? s.level : 'medium',
     };

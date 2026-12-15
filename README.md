@@ -33,10 +33,11 @@ Other scripts:
 | `npm run preview` | Serve the built `dist/` folder locally |
 | `npm test` | Run the Vitest suite (about 5 seconds) |
 | `npm run typecheck` | Run the TypeScript compiler in strict mode, no output |
+| `npm run build:functions` | Bundle the online server function for Supabase |
 
 The built site in `dist/` is plain static files, so it can be hosted anywhere. This repo
 publishes it to GitHub Pages automatically: `.github/workflows/deploy.yml` runs the
-tests, builds, and deploys on every push to `main`. It must be served over http, not opened from disk,
+tests, builds, and deploys on every push to `main` (and, once configured, also updates the online backend; see [Online play: setup](#online-play-setup)). It must be served over http, not opened from disk,
 because the computer opponent runs in a module Web Worker.
 
 ## The rules in one minute
@@ -61,8 +62,8 @@ The full rulebook with diagrams is the separate "Five Wells — Rulebook" docume
 
 ## How to play in the browser
 
-- **Mode:** pick *2 players* (pass and play on one screen) or *vs Computer*, then choose
-  your side and a level (easy, medium, hard). Settings are remembered.
+- **Mode:** pick *2 players* (pass and play on one screen), *vs Computer* (then choose
+  your side and a level: easy, medium, hard) or *Online* (see below). Settings are remembered.
 - **Board style** (toolbar under the board): *3D* or *Simple*. In 3D, **Top view** looks
   straight down so bead counts read like the flat board, and **Tilted view** returns to the
   table view. With a mouse you can also drag to tilt and turn the board and scroll to zoom.
@@ -78,12 +79,41 @@ The full rulebook with diagrams is the separate "Five Wells — Rulebook" docume
 - The side panel shows each player's supply, wells (out of 5) and squares, the turn
   counter, a move log, and a "How to play" summary. A banner announces the winner and why.
 
+### Playing online
+
+- Choose **Online**, then sign in or create an account (email, password, username).
+- **New game** creates a game and shows an **invite link** (and a 6-letter code). Send it
+  to your opponent; the game starts as soon as they open it and sign in. Anyone can also
+  type the code into **Join**.
+- Moves appear on both screens live. Games are saved on the server, so you can close the
+  tab, reload, or switch devices: the lobby lists your unfinished games under *Your games*.
+- **Resign** (asks for a second click to confirm) ends the game. **Lobby** leaves the
+  screen without ending the game.
+- Every finished online game is **ranked**: both players' Elo ratings change (everyone
+  starts at 1200) and the **Leaderboard** card shows the top 10. Your rating and
+  win–loss–draw record are shown in the lobby.
+- Online play only appears when the site was built with a backend configured (see
+  [Online play: setup](#online-play-setup)); without it the rest of the game works as before.
+
 ## Project structure
 
 ```
 five-wells/
 ├── index.html              Page shell: board, board toolbar and panel containers
 ├── vite.config.ts          Build: Tailwind plugin, worker format, relative base path
+├── .env.example            Online settings for local development (copy to .env.local)
+├── scripts/
+│   └── build-functions.mjs Bundles server/functions/*.ts into supabase/functions/*/index.js
+├── server/                 Online play, server side (runs as a Supabase Edge Function)
+│   ├── game/
+│   │   ├── service.ts      Create / join / move / resign / cancel, checked by the rules engine
+│   │   ├── handler.ts      HTTP layer: CORS, sign-in check, request parsing, error codes
+│   │   └── supabaseStore.ts  GameStore over the Supabase database
+│   └── functions/
+│       └── game.ts         Edge Function entry point (wires the handler to Supabase)
+├── supabase/               Supabase project: config and database migrations
+│   ├── config.jsonc        Local stack settings and the `game` function entry
+│   └── migrations/         Tables, security rules, rating function, live-update trigger
 ├── src/
 │   ├── main.ts             Entry point: loads CSS, mounts the GameController
 │   ├── core/               The rules engine (no DOM, no AI, pure functions)
@@ -91,6 +121,10 @@ five-wells/
 │   │   ├── board.ts        Geometry: ring vs field, wells, 8 directions, cell names, sow paths
 │   │   ├── rules.ts        newGame, legalMoves, applyMove, ownership, win and fallback scoring
 │   │   └── index.ts        Public entry point for the engine
+│   ├── online/             Online play, browser side (no DOM)
+│   │   ├── protocol.ts     Shared with the server: game row, requests, move parsing, replay
+│   │   ├── backend.ts      OnlineBackend: accounts, profiles, leaderboard, requests, live updates
+│   │   └── config.ts       Reads VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY
 │   ├── ai/                 The computer opponent
 │   │   ├── client.ts       requestAiMove(state, level): runs the search in a Worker
 │   │   ├── worker.ts       Web Worker entry that runs the search off the main thread
@@ -106,6 +140,9 @@ five-wells/
 │   │   ├── notation.ts     Move-log text and status strings
 │   │   ├── settings.ts     Mode, side and level settings
 │   │   ├── dom.ts          Small typed DOM and SVG helpers
+│   │   ├── online/         The online cards
+│   │   │   ├── OnlineCoordinator.ts  Sign-in, lobby, live game, ordered move sending
+│   │   │   └── OnlineView.ts   Sign-in form, lobby, game card, leaderboard (DOM only)
 │   │   └── board/          The board, in two interchangeable renderers
 │   │       ├── types.ts        BoardRenderer interface, OverlaySpec, handler types
 │   │       ├── BoardSwitcher.ts  Shows the flat board at once, lazy-loads 3D, falls back
@@ -123,7 +160,7 @@ five-wells/
 │   │           ├── cameraRig.ts    Camera framing, tilt/top presets, drag controls
 │   │           ├── materials.ts    Physically based walnut, felt, gold and bead materials
 │   │           ├── walnut.ts       Procedural PBR walnut: colour, normal and roughness maps
-│           ├── textures.ts     Procedural felt, embroidery and contact shadow
+│   │           ├── textures.ts     Procedural felt, embroidery and contact shadow
 │   │           ├── labels.ts       Cached sprite labels (badges, step numbers)
 │   │           └── layout.ts       Pure 3D layout math (unit-tested)
 │   └── styles/
@@ -136,6 +173,10 @@ five-wells/
     ├── ai.test.ts          Legal moves, takes wins, blocks threats, never mutates input
     ├── selfplay.test.ts    Full games between levels finish; medium beats easy
     ├── layout3d.test.ts    3D layout math: picking, cup shape, bead placement
+    ├── online/
+    │   ├── service.test.ts     Server rules and HTTP handler with an in-memory store
+    │   ├── memoryStore.ts      In-memory GameStore used by the unit tests
+    │   └── supabase.integration.test.ts  Full online game against a real Supabase stack (opt-in)
     ├── bench.test.ts       Optional match benchmark (BENCH=1)
     ├── ttbench.test.ts     Optional search-speed benchmark (BENCH=1)
     └── helpers.ts          Test helpers to build positions and play games
@@ -280,6 +321,82 @@ WebGL, so real GPUs are faster):
 | JS heap | 2.1 MB | 1.8 MB | 5.3 MB |
 | Hard AI: average depth in 1.5 s | 3.8 | 4.3 | 4.3 |
 
+### Online play (`server/`, `src/online`, `src/ui/online`, `supabase/`)
+
+**Backend: Supabase.** One hosted service provides accounts (Supabase Auth), a Postgres
+database, server functions and live messaging, with a free tier to start and paid tiers
+to grow into. The browser talks to it in three ways:
+
+1. **Reads** (profiles, leaderboard, a game) go straight to the database through its REST
+   API. Row-level security makes everything read-only for browsers: games and profiles are
+   public to read, and a player may only change their own username.
+2. **Changes** (create, join, move, resign, cancel) go to the `game` Edge Function. It
+   checks the sign-in token, loads the game, **replays every move through the same rules
+   engine** (`src/core`) and only then stores the new move. A modified browser therefore
+   cannot make illegal moves, move out of turn, or fake a result.
+3. **Live updates**: a database trigger broadcasts each changed game on a private Realtime
+   channel `game:<id>`. Signed-in players may listen; nobody may send on these channels.
+
+**Game data.** A `games` row holds the seats, status (`waiting`, `active`, `finished`,
+`aborted`), a short invite code and the full list of half-moves. The position is always
+recomputed from the moves, so it can never disagree with the history. Each move request
+carries `seq`, the number of moves the browser had seen; the database only appends if
+that still matches, so two racing requests can never both land.
+
+**Ratings.** When a game ends, the `commit_game_update` SQL function stores the result and
+updates both players' Elo ratings (K = 32) and win/loss/draw counts in the same
+transaction. Resigning gives the opponent the win.
+
+**In the browser.** `OnlineCoordinator` owns the session and the current game; the
+`GameController` just shows the moves it is given. Your own move is drawn at once and sent
+in the background (in order, so a sow never overtakes its placement). Opponent moves that
+arrive are animated. Updates can arrive out of order (reply vs broadcast), so older
+snapshots are ignored, and if the server refuses a move the board reloads from the
+server's copy. supabase-js is loaded only when Online is chosen.
+
+**Sharing the rules engine.** `scripts/build-functions.mjs` bundles `server/functions/game.ts`
+together with `src/core` and supabase-js into one file for Supabase's Deno runtime, so the
+server and the browser run the identical rules.
+
+**Scaling.** The server function holds no state between requests, so Supabase can run as
+many copies as needed. Each move is one small indexed update; broadcasts fan out per game
+rather than per table; reads are indexed (invite code, each player's games, the
+leaderboard). Growing from hobby to thousands of players is a matter of moving to a paid
+Supabase plan and, for sign-up emails, adding your own email provider. See
+[Supabase pricing](https://supabase.com/pricing) for current limits.
+
+### Online play: setup
+
+**Hosted (production).** One-time steps for the repository owner:
+
+1. Create a Supabase project. Note its **project ref** (the `xxxx` in
+   `https://xxxx.supabase.co`) and the database password you chose.
+2. In Supabase, open *Account > Access Tokens* and create a token for GitHub Actions.
+3. In Supabase *Authentication > URL Configuration*, set **Site URL** to the game's address
+   (`https://pratim99.github.io/Mancala/`). Under *Authentication > Sign In / Providers >
+   Email*, either turn off **Confirm email** or set up custom SMTP: Supabase's built-in
+   email sender only allows a few emails per hour and is meant for testing.
+4. In GitHub, *Settings > Secrets and variables > Actions*, add:
+   - Variables: `SUPABASE_PROJECT_REF` (the ref), `VITE_SUPABASE_URL`
+     (`https://<ref>.supabase.co`), `VITE_SUPABASE_ANON_KEY` (*Project Settings > API Keys*,
+     the **publishable** or **anon** key, which is safe to publish).
+   - Secrets: `SUPABASE_ACCESS_TOKEN` (step 2) and `SUPABASE_DB_PASSWORD` (step 1).
+     Never put the service-role / secret key anywhere in the site or the repository.
+5. Push to `main` (or re-run the *Deploy* workflow). It applies the migrations, deploys
+   the `game` function, then builds the site with online play turned on.
+
+**Local development.** Needs Docker.
+
+```bash
+npm run build:functions        # bundle the server function
+npx supabase start             # local Postgres, Auth, Realtime and functions
+cp .env.example .env.local     # then paste the publishable key that `start` printed
+npm run dev
+```
+
+Accounts created locally need no email confirmation. To run the end-to-end online test:
+`SUPABASE_TEST_URL=http://127.0.0.1:54321 SUPABASE_TEST_ANON_KEY=<key> npx vitest run tests/online`.
+
 ## Status and next steps
 
 This is a playtesting build. Ideas for later:
@@ -288,4 +405,6 @@ This is a playtesting build. Ideas for later:
 - Export the 3D board model (STL/3MF) as a starting point for the printable board
 - Saving and loading games, or sharing a position as text
 - A stronger AI (Monte Carlo tree search or a learned evaluation)
-- Online play between two browsers
+- Online: move clocks or a "claim the win" option when an opponent stops moving
+- Online: matchmaking (play a random opponent of similar rating) and spectating
+- Online: sign in with Google or GitHub, and password reset

@@ -1,0 +1,156 @@
+/**
+ * The contract between the browser and the `game` server function: the shape
+ * of a stored game, the requests the browser may send, the replies it gets,
+ * and helpers both sides use to read untrusted JSON safely.
+ *
+ * Shared by src/online (browser) and server/ (Supabase Edge Function), so the
+ * two can never drift apart. Depends only on the rules engine.
+ */
+import {
+  DIRECTIONS, applyMove, newGame, type GameResult, type GameState, type Move, type Player, type WinReason,
+} from '../core';
+
+/** Lifecycle of an online game. */
+export type GameStatus = 'waiting' | 'active' | 'finished' | 'aborted';
+
+/** How an online game ended: any rules-engine reason, or a resignation. */
+export type OnlineWinReason = WinReason | 'resign';
+
+/** Result of a finished online game. `winner` is null only for a draw. */
+export interface OnlineResult {
+  winner: Player | null;
+  reason: OnlineWinReason;
+}
+
+/** One row of the `games` table, exactly as the database returns it. */
+export interface OnlineGame {
+  id: string;
+  /** Six-character invite code, e.g. "K7Q2ZP". */
+  code: string;
+  status: GameStatus;
+  /** Account id seated as Dark (moves first), or null while the seat is open. */
+  dark: string | null;
+  /** Account id seated as Light, or null while the seat is open. */
+  light: string | null;
+  created_by: string;
+  /** Every half-move played so far, in order. */
+  moves: Move[];
+  move_count: number;
+  to_move: Player;
+  result: OnlineResult | null;
+  /** Rating change applied at the end, as [dark, light]. */
+  rating_delta: [number, number] | null;
+  created_at: string;
+  updated_at: string;
+}
+
+/** One row of the `profiles` table. */
+export interface Profile {
+  id: string;
+  username: string;
+  rating: number;
+  games_played: number;
+  wins: number;
+  losses: number;
+  draws: number;
+}
+
+/** A request to the game function. Every request needs a signed-in user. */
+export type GameRequest =
+  | { action: 'create'; side: Player }
+  | { action: 'join'; code: string }
+  | { action: 'move'; gameId: string; seq: number; move: Move }
+  | { action: 'resign'; gameId: string }
+  | { action: 'cancel'; gameId: string };
+
+/** Machine-readable error codes the game function can return. */
+export type GameErrorCode =
+  | 'bad_request'
+  | 'unauthorized'
+  | 'not_found'
+  | 'forbidden'
+  | 'conflict'
+  | 'illegal_move'
+  | 'server_error';
+
+/** The game function's reply: the updated game, or an error. */
+export type GameResponse =
+  | { game: OnlineGame }
+  | { error: { code: GameErrorCode; message: string } };
+
+/** Letters and digits used in invite codes (no 0/O or 1/I/L, which are easy to misread). */
+export const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+
+/** Length of an invite code. */
+export const CODE_LENGTH = 6;
+
+/** Usernames: 3 to 20 letters, digits or underscores (matches the database check). */
+export const USERNAME_PATTERN = /^[A-Za-z0-9_]{3,20}$/;
+
+/** Normalises user input into an invite code ("k7q 2zp" -> "K7Q2ZP"), or null if it cannot be one. */
+export function normalizeCode(input: string): string | null {
+  const code = input.toUpperCase().replace(/[\s-]/g, '');
+  if (code.length !== CODE_LENGTH) return null;
+  for (const ch of code) if (!CODE_ALPHABET.includes(ch)) return null;
+  return code;
+}
+
+/** True if `v` is a whole number. */
+function isInt(v: unknown): v is number {
+  return typeof v === 'number' && Number.isInteger(v);
+}
+
+/**
+ * Reads a Move from untrusted JSON. Returns a fresh, plain Move (so no extra
+ * fields or prototype tricks survive), or null if the shape is wrong. It does
+ * not check legality; the rules engine does that.
+ */
+export function parseMove(raw: unknown): Move | null {
+  if (typeof raw !== 'object' || raw === null) return null;
+  const m = raw as Record<string, unknown>;
+  if (m.kind === 'place' && isInt(m.cell)) return { kind: 'place', cell: m.cell };
+  if (m.kind === 'sow' && isInt(m.from) && Array.isArray(m.dir) && m.dir.length === 2) {
+    const dir = DIRECTIONS.find((d) => d[0] === (m.dir as unknown[])[0] && d[1] === (m.dir as unknown[])[1]);
+    if (dir) return { kind: 'sow', from: m.from, dir };
+  }
+  return null;
+}
+
+/** Replays `moves` from the opening position. Throws if any move is illegal. */
+export function replay(moves: readonly Move[]): GameState {
+  let state = newGame();
+  for (const m of moves) state = applyMove(state, m);
+  return state;
+}
+
+/** Converts a rules-engine result into the stored online result. */
+export function toOnlineResult(r: GameResult): OnlineResult {
+  return { winner: r.winner, reason: r.reason };
+}
+
+/** The side `userId` plays in `game`, or null if they are not seated. */
+export function sideOf(game: Pick<OnlineGame, 'dark' | 'light'>, userId: string | null | undefined): Player | null {
+  if (!userId) return null;
+  if (game.dark === userId) return 0;
+  if (game.light === userId) return 1;
+  return null;
+}
+
+/** True if two moves are the same half-move. */
+export function sameMove(a: Move, b: Move): boolean {
+  if (a.kind === 'place') return b.kind === 'place' && a.cell === b.cell;
+  return b.kind === 'sow' && a.from === b.from && a.dir[0] === b.dir[0] && a.dir[1] === b.dir[1];
+}
+
+/** Ordering of statuses: a game only ever moves forward through these. */
+const STATUS_RANK: Record<GameStatus, number> = { waiting: 0, active: 1, finished: 2, aborted: 2 };
+
+/**
+ * True if `next` is a later snapshot of the same game than `prev`. Live
+ * updates and request replies can arrive out of order; older ones are dropped.
+ */
+export function isNewer(next: OnlineGame, prev: OnlineGame | null): boolean {
+  if (!prev || prev.id !== next.id) return true;
+  if (next.move_count !== prev.move_count) return next.move_count > prev.move_count;
+  return STATUS_RANK[next.status] > STATUS_RANK[prev.status];
+}

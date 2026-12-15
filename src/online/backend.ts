@@ -1,0 +1,226 @@
+/**
+ * The browser's connection to the online backend: accounts, profiles and
+ * the leaderboard, game requests, and live game updates.
+ *
+ * The UI talks only to the OnlineBackend interface. The Supabase
+ * implementation below is created with a dynamic import, so supabase-js
+ * (about 50 KB gzipped) is downloaded only when a player opens online play.
+ */
+import type { SupabaseClient } from '@supabase/supabase-js';
+import type { OnlineConfig } from './config';
+import type { GameErrorCode, GameRequest, GameResponse, OnlineGame, Profile } from './protocol';
+
+/** The signed-in account. */
+export interface AuthUser {
+  id: string;
+  email: string | null;
+}
+
+/** A failed online request, with a message fit to show the player. */
+export class OnlineError extends Error {
+  /** Creates an error; `code` is the server's error code or 'network'. */
+  constructor(readonly code: GameErrorCode | 'network' | 'auth', message: string) {
+    super(message);
+    this.name = 'OnlineError';
+  }
+}
+
+/** Everything the UI needs from the online service. */
+export interface OnlineBackend {
+  /** The signed-in user, or null. */
+  user(): AuthUser | null;
+  /** Calls `listener` whenever the user signs in or out. Returns an unsubscribe function. */
+  onAuthChange(listener: (user: AuthUser | null) => void): () => void;
+  /** Creates an account. Resolves to true if the player must confirm their email before signing in. */
+  signUp(email: string, password: string, username: string): Promise<boolean>;
+  /** Signs in with email and password. */
+  signIn(email: string, password: string): Promise<void>;
+  /** Signs out on this device. */
+  signOut(): Promise<void>;
+  /** Loads profiles by account id (unknown ids are skipped). */
+  profiles(ids: string[]): Promise<Profile[]>;
+  /** Changes the signed-in player's username. */
+  rename(username: string): Promise<void>;
+  /** The highest-rated players who have finished at least one game. */
+  leaderboard(limit: number): Promise<Profile[]>;
+  /** The signed-in player's unfinished games, most recently active first. */
+  myOpenGames(limit: number): Promise<OnlineGame[]>;
+  /** Loads one game, or null. */
+  getGame(id: string): Promise<OnlineGame | null>;
+  /** Sends a request to the game server function and returns the updated game. */
+  send(req: GameRequest): Promise<OnlineGame>;
+  /**
+   * Streams updates of one game to `onGame`: the current row as soon as the
+   * live channel is connected (and again after every reconnect), then every
+   * change. Returns a function that stops watching.
+   */
+  watch(gameId: string, onGame: (game: OnlineGame) => void): () => void;
+}
+
+/** Turns a Supabase auth error into an OnlineError with a friendly message. */
+function authError(err: { message: string } | null): void {
+  if (!err) return;
+  throw new OnlineError('auth', err.message || 'Sign-in failed.');
+}
+
+/** Throws an OnlineError for a failed database read. */
+function readError(err: { message: string } | null): void {
+  if (err) throw new OnlineError('network', `Could not reach the server (${err.message}).`);
+}
+
+/** Creates the Supabase-backed OnlineBackend (loads supabase-js on first use). */
+export async function createSupabaseBackend(config: OnlineConfig): Promise<OnlineBackend> {
+  const { createClient } = await import('@supabase/supabase-js');
+  const client: SupabaseClient = createClient(config.url, config.anonKey, {
+    auth: { persistSession: typeof localStorage !== 'undefined', autoRefreshToken: true, detectSessionInUrl: true },
+  });
+  const backend = new SupabaseBackend(client, config);
+  await backend.ready;
+  return backend;
+}
+
+/** OnlineBackend over a Supabase project (auth, PostgREST, Edge Function, Realtime). */
+class SupabaseBackend implements OnlineBackend {
+  private current: AuthUser | null = null;
+  private accessToken: string | null = null;
+  private readonly listeners = new Set<(user: AuthUser | null) => void>();
+  /** Resolves once the stored session (if any) has been restored. */
+  readonly ready: Promise<void>;
+
+  /** Wraps `client`; restores any saved session and follows sign-in changes. */
+  constructor(private readonly client: SupabaseClient, private readonly config: OnlineConfig) {
+    let resolveReady: () => void = () => {};
+    this.ready = new Promise((r) => { resolveReady = r; });
+    client.auth.onAuthStateChange((_event, session) => {
+      const next = session?.user ? { id: session.user.id, email: session.user.email ?? null } : null;
+      this.accessToken = session?.access_token ?? null;
+      const changed = next?.id !== this.current?.id;
+      this.current = next;
+      // Private channels authorise with the session token; keep it current.
+      void client.realtime.setAuth(this.accessToken);
+      resolveReady();
+      if (changed) for (const l of this.listeners) l(next);
+    });
+  }
+
+  /** Returns the signed-in user. */
+  user(): AuthUser | null {
+    return this.current;
+  }
+
+  /** Registers an auth listener. */
+  onAuthChange(listener: (user: AuthUser | null) => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  /** Creates an account; the username travels as metadata and the database trigger stores it. */
+  async signUp(email: string, password: string, username: string): Promise<boolean> {
+    const { data, error } = await this.client.auth.signUp({
+      email,
+      password,
+      options: {
+        data: { username },
+        emailRedirectTo: typeof location === 'undefined' ? undefined : location.href.split('?')[0],
+      },
+    });
+    authError(error);
+    return !data.session;
+  }
+
+  /** Signs in with a password. */
+  async signIn(email: string, password: string): Promise<void> {
+    const { error } = await this.client.auth.signInWithPassword({ email, password });
+    authError(error);
+  }
+
+  /** Signs out locally. */
+  async signOut(): Promise<void> {
+    const { error } = await this.client.auth.signOut({ scope: 'local' });
+    authError(error);
+  }
+
+  /** Reads profiles by id. */
+  async profiles(ids: string[]): Promise<Profile[]> {
+    if (ids.length === 0) return [];
+    const { data, error } = await this.client.from('profiles').select('*').in('id', ids);
+    readError(error);
+    return (data ?? []) as Profile[];
+  }
+
+  /** Updates the caller's username (row-level security limits this to their own row). */
+  async rename(username: string): Promise<void> {
+    if (!this.current) throw new OnlineError('auth', 'Please sign in first.');
+    const { error } = await this.client.from('profiles').update({ username }).eq('id', this.current.id);
+    if (error?.code === '23505') throw new OnlineError('conflict', 'That username is taken.');
+    readError(error);
+  }
+
+  /** Reads the top of the leaderboard. */
+  async leaderboard(limit: number): Promise<Profile[]> {
+    const { data, error } = await this.client.from('profiles').select('*')
+      .gt('games_played', 0).order('rating', { ascending: false }).limit(limit);
+    readError(error);
+    return (data ?? []) as Profile[];
+  }
+
+  /** Reads the caller's waiting and active games. */
+  async myOpenGames(limit: number): Promise<OnlineGame[]> {
+    if (!this.current) return [];
+    const me = this.current.id;
+    const { data, error } = await this.client.from('games').select('*')
+      .or(`dark.eq.${me},light.eq.${me}`).in('status', ['waiting', 'active'])
+      .order('updated_at', { ascending: false }).limit(limit);
+    readError(error);
+    return (data ?? []) as OnlineGame[];
+  }
+
+  /** Reads one game. */
+  async getGame(id: string): Promise<OnlineGame | null> {
+    const { data, error } = await this.client.from('games').select('*').eq('id', id).maybeSingle();
+    readError(error);
+    return data as OnlineGame | null;
+  }
+
+  /** POSTs a request to the game function with the session token. */
+  async send(req: GameRequest): Promise<OnlineGame> {
+    if (!this.accessToken) throw new OnlineError('unauthorized', 'Please sign in to play online.');
+    let res: Response;
+    try {
+      res = await fetch(`${this.config.url}/functions/v1/game`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${this.accessToken}`,
+          apikey: this.config.anonKey,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(req),
+      });
+    } catch {
+      throw new OnlineError('network', 'Could not reach the game server. Check your connection.');
+    }
+    const body = (await res.json().catch(() => null)) as GameResponse | null;
+    if (body && 'game' in body) return body.game;
+    if (body && 'error' in body) throw new OnlineError(body.error.code, body.error.message);
+    throw new OnlineError('server_error', `The game server replied with HTTP ${res.status}.`);
+  }
+
+  /** Subscribes to the game's private broadcast channel. */
+  watch(gameId: string, onGame: (game: OnlineGame) => void): () => void {
+    let stopped = false;
+    const channel = this.client.channel(`game:${gameId}`, { config: { private: true } });
+    channel
+      .on('broadcast', { event: 'game' }, ({ payload }) => {
+        if (!stopped) onGame(payload as OnlineGame);
+      })
+      .subscribe((status) => {
+        // Fill any gap missed while (re)connecting by reading the row once.
+        if (status !== 'SUBSCRIBED') return;
+        void this.getGame(gameId).then((g) => { if (g && !stopped) onGame(g); }).catch(() => {});
+      });
+    return () => {
+      stopped = true;
+      void this.client.removeChannel(channel);
+    };
+  }
+}

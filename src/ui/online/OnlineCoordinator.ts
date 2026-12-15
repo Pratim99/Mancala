@@ -1,0 +1,409 @@
+/**
+ * Runs online play in the browser: signs the player in, opens the lobby,
+ * creates and joins games, follows the current game live, and sends the
+ * local player's moves to the server in order.
+ *
+ * It sits between three parts:
+ * - the OnlineBackend (network: accounts, game server, live updates),
+ * - the OnlineView (the online and leaderboard cards in the panel),
+ * - the OnlineBoard (the GameController, which draws and animates the game).
+ *
+ * The server is the source of truth. A local move is shown at once and sent
+ * in the background; if the server refuses it, the game is reloaded from the
+ * server's copy.
+ */
+import { PLAYER_NAMES, type Move, type Player } from '../../core';
+import { OnlineError, createSupabaseBackend, type AuthUser, type OnlineBackend } from '../../online/backend';
+import type { OnlineConfig } from '../../online/config';
+import { isNewer, normalizeCode, sideOf, type GameRequest, type OnlineGame, type Profile } from '../../online/protocol';
+import { OnlineView, describeEnd, type OnlineActions } from './OnlineView';
+
+/** The local player's place in the online game on the board. */
+export interface OnlineSeat {
+  /** The side the local player controls, or null when only watching. */
+  side: Player | null;
+  /** True while the game is active (moves may be made on your turn). */
+  canPlay: boolean;
+  /** True once the game has finished, including by resignation, which the rules engine does not see. */
+  ended: boolean;
+  /** Usernames of Dark and Light (null for an open seat or while loading). */
+  names: [string | null, string | null];
+}
+
+/** What the coordinator needs from the board (implemented by GameController). */
+export interface OnlineBoard {
+  /** Shows the game's moves for `seat`; `force` reloads even if the board is ahead. */
+  showOnlineGame(seat: OnlineSeat, moves: Move[], force?: boolean): void;
+  /** Empties the board after leaving a game. */
+  clearOnlineGame(): void;
+  /** Shows the end-of-game banner. */
+  showResult(title: string, detail: string): void;
+}
+
+/** localStorage key remembering the game on screen, so a reload returns to it. */
+const CURRENT_GAME_KEY = 'five-wells.online.game';
+
+/** Players shown on the leaderboard. */
+const LEADERBOARD_SIZE = 10;
+
+/** Unfinished games listed in the lobby. */
+const OPEN_GAMES_LIMIT = 8;
+
+/** Coordinates the online backend, the online cards and the board. */
+export class OnlineCoordinator implements OnlineActions {
+  private readonly view: OnlineView;
+  private backend: OnlineBackend | null = null;
+  private connecting: Promise<OnlineBackend> | null = null;
+  /** True while online mode is selected. */
+  private active = false;
+  /** Invite code from the page URL, joined after sign-in. */
+  private pendingInvite: string | null = null;
+
+  /** The game on the board, as last confirmed by the server. */
+  private game: OnlineGame | null = null;
+  private stopWatching: (() => void) | null = null;
+  /** Cache of profiles by account id (names and ratings). */
+  private readonly profiles = new Map<string, Profile>();
+  /** Moves are sent one at a time, in order; each send waits for the previous reply. */
+  private sendQueue: Promise<void> = Promise.resolve();
+
+  /** Creates the cards in the panel slots; nothing touches the network until activate(). */
+  constructor(
+    private readonly config: OnlineConfig,
+    host: HTMLElement,
+    leaderboardHost: HTMLElement,
+    private readonly board: OnlineBoard,
+  ) {
+    this.view = new OnlineView(host, leaderboardHost, this);
+  }
+
+  // ---------------------------------------------------------------- lifecycle
+
+  /** Online mode was chosen: connect (first time only) and show the right screen. */
+  activate(inviteCode: string | null): void {
+    this.active = true;
+    if (inviteCode) this.pendingInvite = inviteCode;
+    this.view.setMessage(null);
+    if (this.backend) {
+      void this.enter(this.backend.user());
+      return;
+    }
+    this.view.showLoading('Connecting…');
+    this.connect().then((b) => this.enter(b.user()), (err) => this.fail(err, 'Could not load online play.'));
+  }
+
+  /** Online mode was left: stop following the game. The board is reset by the controller. */
+  deactivate(): void {
+    this.active = false;
+    this.closeGame();
+  }
+
+  /** Loads supabase-js and restores any saved session, once. */
+  private connect(): Promise<OnlineBackend> {
+    this.connecting ??= createSupabaseBackend(this.config).then((backend) => {
+      this.backend = backend;
+      backend.onAuthChange((user) => {
+        if (this.active) void this.enter(user);
+      });
+      return backend;
+    });
+    return this.connecting;
+  }
+
+  /** Shows the right screen for `user`: sign-in, an invited or remembered game, or the lobby. */
+  private async enter(user: AuthUser | null): Promise<void> {
+    void this.refreshLeaderboard();
+    if (!user) {
+      this.closeGame();
+      this.board.clearOnlineGame();
+      this.view.showSignedOut(this.pendingInvite ? 'Sign in or create an account to join the game you were invited to.' : null);
+      return;
+    }
+    const invite = this.pendingInvite;
+    if (invite) {
+      this.pendingInvite = null;
+      history.replaceState(null, '', location.pathname);
+      await this.joinGame(invite);
+      return;
+    }
+    const remembered = readCurrentGame();
+    if (remembered && !this.game) {
+      const game = await this.backend!.getGame(remembered).catch(() => null);
+      if (game && sideOf(game, user.id) !== null && (game.status === 'waiting' || game.status === 'active')) {
+        await this.openGame(game);
+        return;
+      }
+      saveCurrentGame(null);
+    }
+    if (this.game) this.renderGame();
+    else await this.showLobby();
+  }
+
+  // ---------------------------------------------------------------- OnlineActions (from the view)
+
+  /** Signs in with email and password; the auth listener then shows the lobby. */
+  signIn(email: string, password: string): void {
+    this.view.setMessage('Signing in…');
+    this.backend!.signIn(email, password).then(() => this.view.setMessage(null), (err) => this.fail(err));
+  }
+
+  /** Creates an account; signs straight in unless the project requires email confirmation. */
+  signUp(email: string, password: string, username: string): void {
+    this.view.setMessage('Creating your account…');
+    this.backend!.signUp(email, password, username).then((mustConfirm) => {
+      this.view.setMessage(mustConfirm ? 'Check your email and click the link to finish creating your account.' : null);
+    }, (err) => this.fail(err));
+  }
+
+  /** Signs out; the auth listener shows the sign-in form. */
+  signOut(): void {
+    this.closeGame();
+    saveCurrentGame(null);
+    this.backend!.signOut().catch((err) => this.fail(err));
+  }
+
+  /** Creates a game as `side` and shows its invite link. */
+  createGame(side: Player): void {
+    void this.request({ action: 'create', side }, 'Creating a game…').then((g) => g && this.openGame(g));
+  }
+
+  /** Joins a game by invite code (or rejoins one you are already in). */
+  async joinGame(rawCode: string): Promise<void> {
+    const code = normalizeCode(rawCode);
+    if (!code) {
+      this.view.setMessage('Invite codes are 6 letters and digits.', 'error');
+      if (!this.game) await this.showLobby();
+      return;
+    }
+    const game = await this.request({ action: 'join', code }, 'Joining…');
+    if (game) await this.openGame(game);
+    else if (!this.game) await this.showLobby();
+  }
+
+  /** Opens one of your unfinished games from the lobby. */
+  resumeGame(gameId: string): void {
+    this.view.setMessage('Opening…');
+    this.backend!.getGame(gameId).then((g) => {
+      this.view.setMessage(null);
+      if (g) void this.openGame(g);
+    }, (err) => this.fail(err));
+  }
+
+  /** Cancels the waiting game on screen. */
+  cancelGame(): void {
+    if (!this.game) return;
+    void this.request({ action: 'cancel', gameId: this.game.id }, 'Cancelling…').then((g) => {
+      if (g) this.backToLobby();
+    });
+  }
+
+  /** Resigns the game on screen. */
+  resign(): void {
+    if (!this.game) return;
+    void this.request({ action: 'resign', gameId: this.game.id }, 'Resigning…').then((g) => g && this.applyGame(g));
+  }
+
+  /** Leaves the game screen (the game itself continues) and shows the lobby. */
+  backToLobby(): void {
+    this.closeGame();
+    saveCurrentGame(null);
+    this.board.clearOnlineGame();
+    void this.showLobby();
+    void this.refreshLeaderboard();
+  }
+
+  // ---------------------------------------------------------------- moves (from the board)
+
+  /**
+   * Sends the local player's half-move. `seq` is the number of half-moves
+   * before it. Sends are queued so a sow never overtakes its placement. If
+   * the server refuses, the game is reloaded from the server.
+   */
+  sendMove(move: Move, seq: number): void {
+    const game = this.game;
+    if (!game || !this.backend) return;
+    const backend = this.backend;
+    this.sendQueue = this.sendQueue.then(async () => {
+      if (this.game?.id !== game.id) return;
+      try {
+        this.applyGame(await backend.send({ action: 'move', gameId: game.id, seq, move }));
+      } catch (err) {
+        this.fail(err, 'Your move was not accepted.');
+        const fresh = await backend.getGame(game.id).catch(() => null);
+        if (fresh && this.game?.id === fresh.id) this.applyGame(fresh, true);
+      }
+    });
+  }
+
+  // ---------------------------------------------------------------- game state
+
+  /** Puts `game` on the board and follows it live. */
+  private async openGame(game: OnlineGame): Promise<void> {
+    if (!this.active) return;
+    this.closeGame();
+    this.game = null;
+    saveCurrentGame(game.id);
+    this.view.setMessage(null);
+    this.applyGame(game, true);
+    this.stopWatching = this.backend!.watch(game.id, (g) => this.applyGame(g));
+  }
+
+  /** Stops following the current game. */
+  private closeGame(): void {
+    this.stopWatching?.();
+    this.stopWatching = null;
+    this.game = null;
+  }
+
+  /**
+   * Accepts a snapshot of the current game from any source (request reply,
+   * live update, reload) if it is newer than what we have, then updates the
+   * board and the card. `force` makes the board match it exactly.
+   */
+  private applyGame(next: OnlineGame, force = false): void {
+    const prev = this.game;
+    if (!this.active || (prev && prev.id !== next.id)) return;
+    if (!force && !isNewer(next, prev)) return;
+    this.game = next;
+    const justEnded = prev?.status === 'active' && next.status === 'finished';
+
+    void this.loadProfiles([next.dark, next.light]).then((changed) => {
+      if (!changed || this.game?.id !== next.id) return;
+      this.renderGame();
+      this.board.showOnlineGame(this.seat(), this.game.moves);
+    });
+    this.board.showOnlineGame(this.seat(), next.moves, force);
+    this.renderGame();
+
+    if (justEnded) {
+      if (next.result?.reason === 'resign') {
+        const players = this.players();
+        this.board.showResult(next.result.winner === this.side() ? 'You win' : `${PLAYER_NAMES[next.result.winner ?? 0]} wins`,
+          describeEnd(next, this.side(), players));
+      }
+      void this.refreshLeaderboard();
+    }
+  }
+
+  /** The local player's side in the current game, or null. */
+  private side(): Player | null {
+    return this.game ? sideOf(this.game, this.backend?.user()?.id) : null;
+  }
+
+  /** Profiles of the current game's Dark and Light players, where known. */
+  private players(): [Profile | null, Profile | null] {
+    const g = this.game;
+    const get = (id: string | null | undefined) => (id ? this.profiles.get(id) ?? null : null);
+    return [get(g?.dark), get(g?.light)];
+  }
+
+  /** The seat description handed to the board. */
+  private seat(): OnlineSeat {
+    const [dark, light] = this.players();
+    return {
+      side: this.side(),
+      canPlay: this.game?.status === 'active',
+      ended: this.game?.status === 'finished' || this.game?.status === 'aborted',
+      names: [dark?.username ?? null, light?.username ?? null],
+    };
+  }
+
+  /** Redraws the in-game card. */
+  private renderGame(): void {
+    const game = this.game;
+    if (!game || !this.active) return;
+    this.view.showGame({ game, side: this.side(), players: this.players(), inviteUrl: inviteUrl(game.code) });
+  }
+
+  /** Shows the lobby with fresh profile and open-games data. */
+  private async showLobby(): Promise<void> {
+    const backend = this.backend;
+    const me = backend?.user();
+    if (!backend || !me || !this.active) return;
+    this.view.showLobby({ profile: this.profiles.get(me.id) ?? null, openGames: [] });
+    try {
+      const games = await backend.myOpenGames(OPEN_GAMES_LIMIT);
+      await this.loadProfiles([me.id, ...games.flatMap((g) => [g.dark, g.light])], true);
+      if (this.game || !this.active) return;
+      this.view.showLobby({
+        profile: this.profiles.get(me.id) ?? null,
+        openGames: games.map((game) => {
+          const side = sideOf(game, me.id);
+          const oppId = side === 0 ? game.light : game.dark;
+          return {
+            game,
+            opponent: oppId ? this.profiles.get(oppId)?.username ?? null : null,
+            yourTurn: game.status === 'active' && game.to_move === side,
+          };
+        }),
+      });
+    } catch (err) {
+      this.fail(err);
+    }
+  }
+
+  /** Reloads the leaderboard card. */
+  private async refreshLeaderboard(): Promise<void> {
+    const backend = this.backend;
+    if (!backend) return;
+    try {
+      this.view.showLeaderboard(await backend.leaderboard(LEADERBOARD_SIZE), backend.user()?.id ?? null);
+    } catch {
+      /* the leaderboard is optional; ignore transient failures */
+    }
+  }
+
+  /** Fetches profiles not yet cached (or all, with `refresh`). Resolves true if anything new arrived. */
+  private async loadProfiles(ids: (string | null)[], refresh = false): Promise<boolean> {
+    const wanted = [...new Set(ids.filter((id): id is string => !!id && (refresh || !this.profiles.has(id))))];
+    if (wanted.length === 0 || !this.backend) return false;
+    const found = await this.backend.profiles(wanted).catch(() => []);
+    for (const p of found) this.profiles.set(p.id, p);
+    return found.length > 0;
+  }
+
+  // ---------------------------------------------------------------- helpers
+
+  /** Sends a request, showing `busyText` meanwhile; returns the game, or null after showing the error. */
+  private async request(req: GameRequest, busyText: string): Promise<OnlineGame | null> {
+    this.view.setMessage(busyText);
+    try {
+      const game = await this.backend!.send(req);
+      this.view.setMessage(null);
+      return game;
+    } catch (err) {
+      this.fail(err);
+      return null;
+    }
+  }
+
+  /** Shows an error message in the card. */
+  private fail(err: unknown, fallback = 'Something went wrong.'): void {
+    console.error(err);
+    this.view.setMessage(err instanceof OnlineError ? err.message : fallback, 'error');
+  }
+}
+
+/** The shareable link for an invite code (this page with ?game=CODE). */
+function inviteUrl(code: string): string {
+  return `${location.origin}${location.pathname}?game=${code}`;
+}
+
+/** Reads the remembered current game id. */
+function readCurrentGame(): string | null {
+  try {
+    return localStorage.getItem(CURRENT_GAME_KEY);
+  } catch {
+    return null;
+  }
+}
+
+/** Remembers (or forgets, with null) the current game id. */
+function saveCurrentGame(id: string | null): void {
+  try {
+    if (id) localStorage.setItem(CURRENT_GAME_KEY, id);
+    else localStorage.removeItem(CURRENT_GAME_KEY);
+  } catch {
+    /* storage may be disabled; a reload then returns to the lobby */
+  }
+}

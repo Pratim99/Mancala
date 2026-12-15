@@ -1,7 +1,8 @@
 /**
  * The side panel: whose turn and which step, per-player supply / wells /
  * squares, the turn counter, buttons, mode selector, move log and the
- * collapsible "How to play" rules. Builds its DOM once and updates text and
+ * collapsible "How to play" rules. It also provides two empty slots, filled
+ * by the online coordinator: the online card and the leaderboard. Builds its DOM once and updates text and
  * classes on each render; user actions go out through PanelHandlers.
  *
  * Styling is Tailwind utilities (palette in styles/main.css). Small Motion
@@ -15,6 +16,7 @@ import type { AiLevel } from '../ai/client';
 import { animateEl } from './board/motion';
 import { clearChildren, htmlEl } from './dom';
 import { stepText, turnCounter } from './notation';
+import type { OnlineSeat } from './online/OnlineCoordinator';
 import { isComputer, type GameMode, type Settings } from './settings';
 
 /** Everything the panel needs to draw itself. */
@@ -25,6 +27,8 @@ export interface PanelModel {
   log: readonly (readonly string[])[];
   canUndo: boolean;
   aiThinking: boolean;
+  /** The local player's seat in the online game on the board, or null when not playing online. */
+  online: OnlineSeat | null;
 }
 
 /** Actions the panel can request. */
@@ -76,7 +80,12 @@ export class Panel {
   private readonly turnSub: HTMLElement;
   private readonly cards: [PlayerCard, PlayerCard];
   private readonly undoBtn: HTMLButtonElement;
-  private readonly modeButtons: Record<GameMode, HTMLButtonElement>;
+  private readonly localButtons: HTMLElement;
+  /** Empty container the online coordinator fills with its card (hidden outside online mode). */
+  readonly onlineHost: HTMLElement;
+  /** Empty container the online coordinator fills with the leaderboard (hidden outside online mode). */
+  readonly leaderboardHost: HTMLElement;
+  private readonly modeButtons: Partial<Record<GameMode, HTMLButtonElement>>;
   private readonly aiOptions: HTMLElement;
   private readonly sideSelect: HTMLSelectElement;
   private readonly levelSelect: HTMLSelectElement;
@@ -84,8 +93,11 @@ export class Panel {
   private settings: Settings | null = null;
   private lastLog: PanelModel['log'] | null = null;
 
-  /** Builds the panel's DOM inside `root` and hooks up its controls. */
-  constructor(root: HTMLElement, private readonly handlers: PanelHandlers) {
+  /**
+   * Builds the panel's DOM inside `root` and hooks up its controls.
+   * `onlineAvailable` adds the "Online" mode (only when this build has an online backend).
+   */
+  constructor(root: HTMLElement, private readonly handlers: PanelHandlers, onlineAvailable = false) {
     clearChildren(root);
     root.append(
       htmlEl('header', { class: 'pt-1 text-center' }, [
@@ -117,11 +129,13 @@ export class Panel {
     newBtn.addEventListener('click', () => this.handlers.onNewGame());
     this.undoBtn = htmlEl('button', { type: 'button', class: 'btn flex-1', title: 'Undo (Ctrl+Z)' }, ['Undo']);
     this.undoBtn.addEventListener('click', () => this.handlers.onUndo());
-    root.append(htmlEl('div', { class: 'flex gap-2.5' }, [newBtn, this.undoBtn]));
+    this.localButtons = htmlEl('div', { class: 'flex gap-2.5' }, [newBtn, this.undoBtn]);
+    root.append(this.localButtons);
 
     this.modeButtons = {
       hotseat: this.buildModeButton('hotseat', '2 players'),
       ai: this.buildModeButton('ai', 'vs Computer'),
+      ...(onlineAvailable ? { online: this.buildModeButton('online', 'Online') } : {}),
     };
     this.sideSelect = this.buildSelect('side', [['0', 'Dark (moves first)'], ['1', 'Light']]);
     this.levelSelect = this.buildSelect('level', [['easy', 'Easy'], ['medium', 'Medium'], ['hard', 'Hard']]);
@@ -137,9 +151,13 @@ export class Panel {
         class: 'flex overflow-hidden rounded-lg border border-gold/45',
         role: 'group',
         'aria-label': 'Game mode',
-      }, [this.modeButtons.hotseat, this.modeButtons.ai]),
+      }, Object.values(this.modeButtons)),
       this.aiOptions,
     ]));
+
+    this.onlineHost = htmlEl('section', { class: 'card', 'aria-label': 'Online play', hidden: '' });
+    this.leaderboardHost = htmlEl('section', { class: 'card', 'aria-label': 'Leaderboard', hidden: '' });
+    root.append(this.onlineHost);
 
     this.logList = htmlEl('ol', { class: 'm-0 list-none p-0 text-[0.84rem] leading-relaxed tabular-nums' });
     root.append(htmlEl('section', { class: 'card' }, [
@@ -156,6 +174,7 @@ export class Panel {
         + 'before:inline-block before:transition-transform before:content-["▸"] group-open:before:rotate-90 focus-visible:outline-2 focus-visible:outline-gold-hi',
     }, ['How to play']);
     root.append(htmlEl('details', { class: 'card group' }, [summary, rules]));
+    root.append(this.leaderboardHost);
   }
 
   /** Creates the score card for one player. */
@@ -211,15 +230,20 @@ export class Panel {
   render(model: PanelModel): void {
     const { state, settings } = model;
     this.settings = settings;
-    const over = state.phase === 'over';
+    const over = state.phase === 'over' || model.online?.ended === true;
 
     this.statusDot.classList.toggle('bead-0', state.toMove === 0);
     this.statusDot.classList.toggle('bead-1', state.toMove === 1);
     this.statusDot.hidden = over;
-    const computerMoving = !over && isComputer(settings, state.toMove);
-    this.setStatus(computerMoving
-      ? `${PLAYER_NAMES[state.toMove]} (computer) — ${state.phase === 'place' ? 'placing' : 'sowing'}`
-      : stepText(state));
+    const doing = state.phase === 'place' ? 'placing' : 'sowing';
+    const online = model.online;
+    if (settings.mode === 'online' && !online) this.setStatus('Online — start or join a game');
+    else if (online && !over && online.side !== state.toMove) {
+      const name = online.names[state.toMove];
+      this.setStatus(name ? `${name} (${PLAYER_NAMES[state.toMove]}) — ${doing}` : 'Waiting for an opponent to join');
+    } else if (!over && isComputer(settings, state.toMove)) this.setStatus(`${PLAYER_NAMES[state.toMove]} (computer) — ${doing}`);
+    else if (over) this.setStatus('Game over');
+    else this.setStatus(online?.side === state.toMove ? `Your turn: ${stepText(state)}` : stepText(state));
     this.thinking.hidden = !model.aiThinking;
     const counter = turnCounter(state);
     this.turnMain.textContent = counter.main;
@@ -230,7 +254,7 @@ export class Panel {
       const owned = wellsOwned(state, p);
       card.root.classList.toggle('shadow-glow', !over && state.toMove === p);
       card.root.classList.toggle('border-gold-hi/70', !over && state.toMove === p);
-      card.tag.textContent = settings.mode === 'ai' ? (isComputer(settings, p) ? 'Computer' : 'You') : '';
+      card.tag.textContent = this.seatTag(settings, online, p);
       card.supply.textContent = String(state.supply[p]);
       card.wells.textContent = `${owned} / ${state.wellsToWin}`;
       card.wellPips.forEach((pip, i) => pip.classList.toggle('pip-on', i < owned));
@@ -240,9 +264,11 @@ export class Panel {
     }
 
     this.undoBtn.disabled = !model.canUndo;
-    this.modeButtons.hotseat.setAttribute('aria-pressed', String(settings.mode === 'hotseat'));
-    this.modeButtons.ai.setAttribute('aria-pressed', String(settings.mode === 'ai'));
+    for (const [mode, btn] of Object.entries(this.modeButtons)) btn.setAttribute('aria-pressed', String(settings.mode === mode));
     this.aiOptions.hidden = settings.mode !== 'ai';
+    this.localButtons.hidden = settings.mode === 'online';
+    this.onlineHost.hidden = settings.mode !== 'online';
+    this.leaderboardHost.hidden = settings.mode !== 'online';
     this.sideSelect.value = String(settings.humanSide);
     this.levelSelect.value = settings.level;
 
@@ -275,6 +301,14 @@ export class Panel {
     if (newest && lines.length > 0) {
       void animateEl(newest, { opacity: [0, 1], transform: ['translateX(-6px)', 'none'] }, { duration: 0.25 });
     }
+  }
+
+  /** The small label on a player's card: "You", "Computer", the online opponent's name, or nothing. */
+  private seatTag(settings: Settings, online: OnlineSeat | null, p: Player): string {
+    if (settings.mode === 'ai') return isComputer(settings, p) ? 'Computer' : 'You';
+    if (!online) return '';
+    if (online.side === p) return 'You';
+    return online.names[p] ?? 'Open seat';
   }
 
   /** Replaces the status text, fading the new text in when it actually changed. */
