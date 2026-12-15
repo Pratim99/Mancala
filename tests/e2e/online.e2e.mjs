@@ -66,6 +66,9 @@ try {
 
   // Bob (Light) must not be able to act on Alice's turn.
   assert.equal(await bob.locator('rect.hit.clickable').count(), 0, 'no clickable cells on the opponent\'s turn');
+  // Both see Dark's 5-minute turn clock counting down.
+  await alice.getByText(/^Your turn · [45]:\d\d left$/).waitFor();
+  await bob.getByText(/^Dark's turn · [45]:\d\d left$/).waitFor();
 
   for (let turn = 0; turn < 4; turn++) await playTurn(turn % 2 === 0 ? alice : bob);
   await alice.waitForTimeout(1000);
