@@ -15,13 +15,14 @@ import type { Clock, GameStore, NewGame } from '../../server/game/service';
 export class MemoryStore implements GameStore {
   readonly games = new Map<string, OnlineGame>();
   readonly matches = new Map<string, OnlineMatch>();
-  private nextId = 1;
+  /** Counter for new ids; MemoryQueue draws match ids from it too. */
+  nextId = 1;
 
   /** Creates an empty store whose timestamps read `now` (the real time by default). */
   constructor(public now: Clock = Date.now) {}
 
   /** The current time as an ISO string. */
-  private stamp(): string {
+  stamp(): string {
     return new Date(this.now()).toISOString();
   }
 
@@ -31,8 +32,8 @@ export class MemoryStore implements GameStore {
     return structuredClone(this.addGame({ status: 'waiting', ...game }));
   }
 
-  /** Stores a new game row built from `fields` and returns it (not a copy). */
-  private addGame(fields: Omit<OnlineGame, 'id' | 'moves' | 'move_count' | 'to_move' | 'turn_started_at' | 'result'
+  /** Stores a new game row built from `fields` and returns it (not a copy). Also used by MemoryQueue to create paired games. */
+  addGame(fields: Omit<OnlineGame, 'id' | 'moves' | 'move_count' | 'to_move' | 'turn_started_at' | 'result'
     | 'rating_delta' | 'match_id' | 'match_game' | 'next_game' | 'created_at' | 'updated_at'> & Partial<OnlineGame>): OnlineGame {
     const now = this.stamp();
     const row: OnlineGame = {

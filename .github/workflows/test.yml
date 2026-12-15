@@ -1,6 +1,7 @@
 # Runs on every pull request (and on demand): the full test suite, then the
 # online tests against a real local Supabase stack (database, auth, realtime
-# and the game server function), then the two-browser end-to-end test.
+# and the game server function), then the browser end-to-end tests (online
+# play, and matchmaking).
 # SUPABASE_TEST_REQUIRED makes the integration test fail, not skip, if the
 # stack's settings are missing.
 name: Tests
@@ -56,3 +57,4 @@ jobs:
           npx vite --port 5173 --strictPort &
           for i in $(seq 60); do curl -sf http://localhost:5173/ >/dev/null && break; sleep 1; done
           npm run test:e2e
+          npm run test:e2e:matchmaking
