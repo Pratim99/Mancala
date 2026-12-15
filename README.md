@@ -15,7 +15,7 @@ glossy and cast shadows into the cups, and sowing is animated like a hand droppi
 bead per cup. A lighter **Simple** (flat SVG) board is one click away, and is used
 automatically where 3D isn't available.
 
-**Play it now:** https://pratim99.github.io/Mancala/
+**Play it now:** https://pratim99.github.io/Sown/
 
 ## Quick start
 
@@ -102,7 +102,7 @@ game's first name, Five Wells; the rules are the same).
 ## Project structure
 
 ```
-sown/  (the Mancala repository)
+sown/
 ├── index.html              Page shell: board, board toolbar and panel containers
 ├── vite.config.ts          Build: Tailwind plugin, worker format, relative base path
 ├── .env.example            Online settings for local development (copy to .env.local)
@@ -391,7 +391,7 @@ Supabase plan and, for sign-up emails, adding your own email provider. See
    `https://xxxx.supabase.co`) and the database password you chose.
 2. In Supabase, open *Account > Access Tokens* and create a token for GitHub Actions.
 3. In Supabase *Authentication > URL Configuration*, set **Site URL** to the game's address
-   (`https://pratim99.github.io/Mancala/`). Under *Authentication > Sign In / Providers >
+   (`https://pratim99.github.io/Sown/`). Under *Authentication > Sign In / Providers >
    Email*, either turn off **Confirm email** or set up custom SMTP: Supabase's built-in
    email sender only allows a few emails per hour and is meant for testing.
 4. In GitHub, *Settings > Secrets and variables > Actions*, add:
