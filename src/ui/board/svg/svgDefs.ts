@@ -4,7 +4,7 @@
  * glow, and the glass/pearl bead gradients. Everything is generated from
  * SVG primitives so the game needs no image files.
  */
-import { svgEl } from './dom';
+import { svgEl } from '../../dom';
 
 /** Ids of every paint server and filter defined here, so callers avoid typos. */
 export const DEF = {
@@ -37,17 +37,18 @@ export function ref(id: string): string {
  * 1000-unit viewBox, so grain and felt fibre sizes are stable at any zoom.
  */
 const DEFS_MARKUP = `
-  <!-- Walnut: long horizontal fibres warped by a slow noise field, mapped to browns, plus pores. -->
+  <!-- Walnut: long horizontal fibres warped by a slow noise field, mapped to the same dark
+       oiled-walnut browns as the 3D board (three/walnut.ts), plus pores. -->
   <filter id="${DEF.wood}" x="-2%" y="-2%" width="104%" height="104%" color-interpolation-filters="sRGB">
-    <feTurbulence type="fractalNoise" baseFrequency="0.0032 0.085" numOctaves="4" seed="7" result="grain"/>
+    <feTurbulence type="fractalNoise" baseFrequency="0.0032 0.11" numOctaves="4" seed="7" result="grain"/>
     <feTurbulence type="fractalNoise" baseFrequency="0.004 0.009" numOctaves="2" seed="21" result="warp"/>
-    <feDisplacementMap in="grain" in2="warp" scale="70" xChannelSelector="R" yChannelSelector="G" result="wavy"/>
+    <feDisplacementMap in="grain" in2="warp" scale="40" xChannelSelector="R" yChannelSelector="G" result="wavy"/>
     <feColorMatrix in="wavy" type="matrix"
       values="2.4 0 0 0 -0.7  2.4 0 0 0 -0.7  2.4 0 0 0 -0.7  0 0 0 0 1" result="gray"/>
     <feComponentTransfer in="gray" result="wood">
-      <feFuncR type="table" tableValues="0.15 0.27 0.21 0.37 0.25 0.45 0.30"/>
-      <feFuncG type="table" tableValues="0.07 0.14 0.105 0.2 0.125 0.245 0.155"/>
-      <feFuncB type="table" tableValues="0.035 0.07 0.05 0.10 0.06 0.12 0.075"/>
+      <feFuncR type="table" tableValues="0.10 0.20 0.15 0.29 0.19 0.36 0.23"/>
+      <feFuncG type="table" tableValues="0.06 0.125 0.09 0.18 0.12 0.23 0.145"/>
+      <feFuncB type="table" tableValues="0.04 0.08 0.06 0.115 0.075 0.145 0.09"/>
     </feComponentTransfer>
     <feTurbulence type="fractalNoise" baseFrequency="0.6 0.035" numOctaves="2" seed="11" result="pores"/>
     <feColorMatrix in="pores" type="matrix"

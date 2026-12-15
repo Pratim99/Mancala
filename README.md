@@ -1,14 +1,17 @@
-# Five Wells — playable web draft
+# Five Wells — playable web version
 
 Five Wells is an original two-player abstract strategy game: no luck, nothing hidden,
 every consequence stays on the board. This repository is a playable browser version
-written in TypeScript, with a computer opponent and a test suite. It is a draft for
-playtesting the rules before the physical board is built.
+written in TypeScript, with a computer opponent and a test suite, used for playtesting
+the rules before the physical board is built.
 
-The look follows the planned physical board: a **walnut** board with 8 x 8 carved
-mancala cups, an entry ring of **royal blue felt** with **gold embroidered stitching**,
-and the eight wells lined in coloured felt (crimson for the four outer wells, emerald
-for the four inner pinwheel wells), each ringed in gold thread.
+The board is a **real-time 3D model** (Three.js) of the planned physical board: a
+**walnut** slab with 8 x 8 carved cups, an entry ring of **royal blue felt** with **gold
+embroidered stitching**, and the eight wells lined in coloured felt (crimson for the four
+outer wells, emerald for the four inner pinwheel wells), each with a gold rim. Beads are
+glossy and cast shadows into the cups, and sowing is animated like a hand dropping one
+bead per cup. A lighter **Simple** (flat SVG) board is one click away, and is used
+automatically where 3D isn't available.
 
 **Play it now:** https://pratim99.github.io/Mancala/
 
@@ -28,7 +31,7 @@ Other scripts:
 | `npm run dev` | Start the dev server with hot reload |
 | `npm run build` | Type-check, then build a static site into `dist/` |
 | `npm run preview` | Serve the built `dist/` folder locally |
-| `npm test` | Run the Vitest suite (about 8 seconds) |
+| `npm test` | Run the Vitest suite (about 5 seconds) |
 | `npm run typecheck` | Run the TypeScript compiler in strict mode, no output |
 
 The built site in `dist/` is plain static files, so it can be hosted anywhere. This repo
@@ -60,6 +63,11 @@ The full rulebook with diagrams is the separate "Five Wells — Rulebook" docume
 
 - **Mode:** pick *2 players* (pass and play on one screen) or *vs Computer*, then choose
   your side and a level (easy, medium, hard). Settings are remembered.
+- **Board style** (toolbar under the board): *3D* or *Simple*. In 3D, **Top view** looks
+  straight down so bead counts read like the flat board, and **Tilted view** returns to the
+  table view. With a mouse you can also drag to tilt and turn the board and scroll to zoom.
+  On touch screens dragging scrolls the page instead, so use the view button. The choice is
+  remembered. *Simple* is lighter on old phones and best with a screen reader.
 - **Place step:** the ring spaces glow. Click or tap one.
 - **Sow step:** spaces holding your beads glow. Click one to select it and eight gold
   arrows appear around it; directions that don't fit are faded. Hover an arrow to preview
@@ -74,7 +82,8 @@ The full rulebook with diagrams is the separate "Five Wells — Rulebook" docume
 
 ```
 five-wells/
-├── index.html              Page shell: board and panel containers
+├── index.html              Page shell: board, board toolbar and panel containers
+├── vite.config.ts          Build: Tailwind plugin, worker format, relative base path
 ├── src/
 │   ├── main.ts             Entry point: loads CSS, mounts the GameController
 │   ├── core/               The rules engine (no DOM, no AI, pure functions)
@@ -85,27 +94,50 @@ five-wells/
 │   ├── ai/                 The computer opponent
 │   │   ├── client.ts       requestAiMove(state, level): runs the search in a Worker
 │   │   ├── worker.ts       Web Worker entry that runs the search off the main thread
-│   │   ├── search.ts       Whole-turn alpha-beta search with beams and iterative deepening
+│   │   ├── search.ts       Whole-turn alpha-beta: beams, iterative deepening, killers, TT
+│   │   ├── tt.ts           Transposition table in fixed-size typed arrays
 │   │   ├── evaluate.ts     Static evaluation of a position
-│   │   ├── fastboard.ts    Fast mutable board used only inside the search
+│   │   ├── fastboard.ts    Fast typed-array board with incremental Zobrist hashing
 │   │   └── rng.ts          Seeded random numbers (repeatable games in tests)
 │   ├── ui/                 Everything on screen
 │   │   ├── GameController.ts  Turn flow, history and undo, input, computer turns
-│   │   ├── BoardView.ts    SVG board: artwork layer plus a live layer for beads and highlights
-│   │   ├── svgDefs.ts      SVG filters and gradients: walnut grain, felt, gold thread, beads
-│   │   ├── geometry.ts     Board layout in SVG units, bead clustering inside a cup
 │   │   ├── Panel.ts        Side panel: status, player cards, controls, log, rules
 │   │   ├── EndBanner.ts    End-of-game banner
 │   │   ├── notation.ts     Move-log text and status strings
 │   │   ├── settings.ts     Mode, side and level settings
-│   │   └── dom.ts          Small typed DOM and SVG helpers
-│   └── styles/main.css     Page layout, panel styling, animations
+│   │   ├── dom.ts          Small typed DOM and SVG helpers
+│   │   └── board/          The board, in two interchangeable renderers
+│   │       ├── types.ts        BoardRenderer interface, OverlaySpec, handler types
+│   │       ├── BoardSwitcher.ts  Shows the flat board at once, lazy-loads 3D, falls back
+│   │       ├── ViewToolbar.ts  3D / Simple switch and Top / Tilted view button
+│   │       ├── motion.ts       Animation helpers (Motion for DOM, a tiny tween for 3D)
+│   │       ├── geometry.ts     Board proportions shared by both renderers
+│   │       ├── svg/            The flat board
+│   │       │   ├── BoardView.ts    SVG board: artwork layer plus a live layer
+│   │       │   └── svgDefs.ts      SVG filters and gradients: walnut, felt, gold, beads
+│   │       └── three/          The 3D board (its own lazily loaded chunk)
+│   │           ├── Board3D.ts      Renderer, lights, render-on-demand, picking, animations
+│   │           ├── boardModel.ts   Walnut slab, carved cups, felt ring, well rims
+│   │           ├── pieces.ts       Instanced beads, count badges, ownership marks
+│   │           ├── overlay.ts      Highlights, arrows, sow preview, last-move marks
+│   │           ├── cameraRig.ts    Camera framing, tilt/top presets, drag controls
+│   │           ├── materials.ts    Physically based walnut, felt, gold and bead materials
+│   │           ├── walnut.ts       Procedural PBR walnut: colour, normal and roughness maps
+│           ├── textures.ts     Procedural felt, embroidery and contact shadow
+│   │           ├── labels.ts       Cached sprite labels (badges, step numbers)
+│   │           └── layout.ts       Pure 3D layout math (unit-tested)
+│   └── styles/
+│       ├── main.css        Tailwind entry, theme palette, shared card and button styles
+│       └── board2d.css     Styles for the flat SVG board
 └── tests/                  Vitest suite
     ├── rules.test.ts       Every rule from the rulebook, plus bad-input checks
     ├── fastboard.test.ts   The AI's fast board agrees with the engine over random games
+    ├── tt.test.ts          Zobrist hashing and the transposition table
     ├── ai.test.ts          Legal moves, takes wins, blocks threats, never mutates input
     ├── selfplay.test.ts    Full games between levels finish; medium beats easy
-    ├── bench.test.ts       Optional benchmark (BENCH=1)
+    ├── layout3d.test.ts    3D layout math: picking, cup shape, bead placement
+    ├── bench.test.ts       Optional match benchmark (BENCH=1)
+    ├── ttbench.test.ts     Optional search-speed benchmark (BENCH=1)
     └── helpers.ts          Test helpers to build positions and play games
 ```
 
@@ -153,25 +185,107 @@ roughly 36 placements times dozens of sows per turn.
   hard beat medium 10 of 10.
 - **Off the main thread:** the search runs in a Web Worker so the page stays responsive.
   The client remembers the sow it planned with its placement and replays it.
+- **Search speed-ups.** The search runs on a typed-array board (`FastBoard`) and uses two
+  classic techniques. *Killer turns*: for each depth it remembers the last turns that
+  refuted a line and tries them first, so most positions are dismissed after one or two
+  evaluations instead of scoring every turn (about 4x less work at the same depth).
+  *Transposition table* (`src/ai/tt.ts`): every position has a 64-bit Zobrist key that is
+  updated incrementally as beads move. Results are stored under that key with their depth,
+  score bound and best turn, so a position met again (on the next deepening pass, by
+  another move order, or on the computer's next turn) is reused or searched best-turn-first.
+  Scores are reused only when the earlier search used the same depth and beam widths, so
+  the table never changes what the search would conclude. On 12 benchmark positions hard
+  now completes depth 4.3 on average within its 1.5 s budget, up from 3.8; at a fixed
+  depth of 4 it searches 1.2 million turns instead of 4.8 million and picks the same moves.
+  Run `BENCH=1 npx vitest run tests/ttbench.test.ts` (add `BENCH_TT=0` to switch the
+  table off).
 
 ### User interface (`src/ui`)
 
 `GameController` owns the game: the current state, a history of states for undo, the
-move log, the current selection, and the computer's turns. It asks `BoardView` and
+move log, the current selection, and the computer's turns. It asks the board and the
 `Panel` to redraw whenever something changes. A counter cancels stale animations and
 computer replies after New game or Undo.
 
-`BoardView` draws the board as SVG in two layers. The heavy artwork (walnut grain made
-with SVG noise filters, felt texture, gold stitching, carved cups, engraved
-coordinates) is drawn once. A light layer on top holds the beads, ownership tints,
-highlights, arrows and sow previews, so clicks stay quick. Everything is drawn in code;
-there are no image files.
+**One board contract, two renderers.** The controller only talks to the `BoardRenderer`
+interface (`ui/board/types.ts`): draw a position, draw an overlay (highlights, selection,
+arrows, sow preview, last move), animate a placement, animate a sow, and report clicks.
+Two classes implement it:
+
+- `svg/BoardView` draws the flat board in SVG: a heavy artwork layer (walnut grain from
+  SVG noise filters, felt, gold stitching, carved cups) drawn once, and a light live layer
+  for beads and highlights.
+- `three/Board3D` draws the 3D board with Three.js.
+
+`BoardSwitcher` implements the same interface and forwards to whichever board is
+showing. It builds the flat board immediately, so the game is playable on the first
+paint. If 3D is wanted and WebGL works, it downloads the Three.js chunk in the background
+when the browser is idle, builds the 3D board off-screen, and cross-fades to it once the
+first frame is drawn. If WebGL is missing, fails, or the browser later drops the GPU
+context, it falls back to the flat board and says so in the toolbar.
+
+**The 3D board** (`ui/board/three`):
+
+- *Model:* the walnut slab is one extruded rounded square with an opening over every
+  field cell. Each opening holds a shallow spherical bowl (felt-lined for wells, with a
+  gold rim). The felt ring is a thin extruded band on top. All sizes come from the same
+  proportions as the flat board.
+- *Materials:* physically based. Dark oiled walnut (satin, with a thin soft clearcoat), felt with a sheen,
+  polished gold, and glossy clearcoated beads, lit by a warm key light that casts bead
+  shadows plus a soft room environment for reflections.
+- *Textures are painted in code.* `walnut.ts` builds a full PBR walnut set (colour,
+  normal and roughness maps) from growth rings bent into cathedral arches, fine fibre
+  streaks along the grain, open pores, and coordinates engraved into the height map.
+  `textures.ts` paints the felt fuzz and the gold embroidery. The embroidery
+  also writes a property map that makes the thread shiny like metal while the felt stays
+  matte. Nothing is downloaded, which beats even compressed (KTX2) image textures.
+- *Input:* a click becomes a ray from the camera. Arrows are tested first, then the ray
+  is intersected with the board plane and converted to a cell (`layout.worldToCell`). A
+  press that moves more than a few pixels is a camera drag, not a click. Hover previews
+  work as on the flat board.
+- *Animation:* a placed bead drops in with a small bounce. A sow lifts the beads out of
+  the origin cup, then the "hand" hops cell to cell, dropping one bead into each.
+
+**Styling.** The panel, toolbar and end banner use Tailwind CSS v4 utilities, with the
+game's palette (walnut, royal, gold, crimson, emerald) defined once as theme colours in
+`styles/main.css`. Small animations use Motion's `animateMini` (Web Animations API):
+captured wells pop in the score card, the status line fades to new text, new log lines
+slide in, the end banner springs in, and the 3D board cross-fades over the flat one.
+Everything respects the system "reduce motion" setting.
+
+### Performance
+
+- **Lazy 3D:** Three.js is only reached through a dynamic `import()`, so it is a separate
+  chunk fetched after the page is playable. The first paint loads the same small bundle
+  as the flat board.
+- **Tree-shaking:** only the Three.js classes used are imported by name, so Vite drops
+  the rest (the 3D chunk is 160 KB gzipped, including our code).
+- **Instancing:** every repeated object (56 cups, the beads, highlight rings, path dots)
+  is one `InstancedMesh`, so a full board is about 25 draw calls.
+- **Render on demand:** the 3D board draws a frame only when something changes (a move,
+  a hover, a camera move or an animation frame). An idle board uses no GPU time.
+- **AI:** typed arrays, a transposition table and killer moves (see above).
+
+Measured on the production build (Chromium, desktop size; 3D measured with software
+WebGL, so real GPUs are faster):
+
+| | Before (flat SVG only) | After, Simple board | After, 3D board |
+|---|---|---|---|
+| JavaScript on first load (gzip) | 16.5 KB | 24.8 KB | 24.8 KB, then 160 KB in the background |
+| CSS (gzip) | 3.7 KB | 8.1 KB | 8.1 KB |
+| AI worker (raw) | 10.6 KB | 14.9 KB | 14.9 KB |
+| Page `load` event | ~60 ms | ~70 ms | ~75 ms |
+| 3D board ready (software WebGL) | — | — | ~3.6 s, flat board playable meanwhile |
+| Main-thread work while idle, per 5 s | ~105 ms | ~2 ms | ~1 ms |
+| JS heap | 2.1 MB | 1.8 MB | 5.3 MB |
+| Hard AI: average depth in 1.5 s | 3.8 | 4.3 | 4.3 |
 
 ## Status and next steps
 
-This is a first draft for playtesting. Ideas for later:
+This is a playtesting build. Ideas for later:
 
 - Keyboard shortcuts for choosing a sow direction
+- Export the 3D board model (STL/3MF) as a starting point for the printable board
 - Saving and loading games, or sharing a position as text
 - A stronger AI (Monte Carlo tree search or a learned evaluation)
 - Online play between two browsers

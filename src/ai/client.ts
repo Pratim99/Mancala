@@ -15,7 +15,7 @@
  * without searching again. Otherwise the sow phase is searched on its own.
  */
 import { applyMove, isLegal, type GameState, type Move, type SowMove } from '../core';
-import { planTurn, type SearchOptions, type TurnPlan } from './search';
+import { clearSearchCache, planTurn, type SearchOptions, type TurnPlan } from './search';
 import type { AiRequest, AiResponse } from './worker';
 
 /** Difficulty of the computer opponent. */
@@ -40,9 +40,15 @@ export function setAiSeed(seed: number | null): void {
   fixedSeed = seed;
 }
 
-/** Forgets any cached planned sow (e.g. after undo or a new game). */
+/**
+ * Forgets any cached planned sow (e.g. after undo or a new game) and empties
+ * this thread's transposition tables. The worker keeps its own tables; they
+ * never give wrong answers (keys identify positions exactly) and age out on
+ * their own, so they need no reset message.
+ */
 export function resetAiCache(): void {
   pendingSow = null;
+  clearSearchCache();
 }
 
 /** A compact string identifying everything about a state that affects the AI's choice. */

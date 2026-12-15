@@ -9,7 +9,8 @@ import {
   type Cell, type GameState, type Move, type SowMove,
 } from '../core';
 import { requestAiMove } from '../ai/client';
-import { BoardView, EMPTY_OVERLAY, type ArrowSpec, type OverlaySpec } from './BoardView';
+import { BoardSwitcher } from './board/BoardSwitcher';
+import { EMPTY_OVERLAY, type ArrowSpec, type OverlaySpec } from './board/types';
 import { sleep } from './dom';
 import { EndBanner } from './EndBanner';
 import { formatPass, formatSow, formatTurn, resultText } from './notation';
@@ -26,7 +27,10 @@ interface TurnRecord {
 
 /** Where the controller mounts its views. */
 export interface ControllerHosts {
+  /** The square board area (both renderers and the end banner live here). */
   board: HTMLElement;
+  /** Where the 3D / Simple switch and camera button go. */
+  boardTools: HTMLElement;
   panel: HTMLElement;
 }
 
@@ -38,7 +42,7 @@ const SETTINGS_KEY = 'five-wells.settings';
 
 /** Coordinates the board, panel, rules engine and AI for one browser session. */
 export class GameController {
-  private readonly view: BoardView;
+  private readonly view: BoardSwitcher;
   private readonly panel: Panel;
   private readonly banner: EndBanner;
   private settings: Settings = loadSettings();
@@ -67,12 +71,12 @@ export class GameController {
 
   /** Creates the views inside `hosts`, wires events and draws the opening position. */
   constructor(hosts: ControllerHosts) {
-    this.view = new BoardView(hosts.board, {
+    this.view = new BoardSwitcher(hosts.board, {
       onCellClick: (cell) => this.onCellClick(cell),
       onArrowClick: (dir, pointerType) => this.onArrowClick(dir, pointerType),
       onArrowHover: (dir) => this.onArrowHover(dir),
       onBackgroundClick: () => this.clearSelection(),
-    });
+    }, hosts.boardTools);
     this.banner = new EndBanner(hosts.board, () => this.newGame());
     this.panel = new Panel(hosts.panel, {
       onNewGame: () => this.newGame(),
