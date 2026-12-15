@@ -5,16 +5,17 @@
  * and the room environment reflections.
  */
 import {
-  Color, DoubleSide, MeshBasicMaterial, MeshPhysicalMaterial, MeshStandardMaterial, type Texture,
+  Color, DoubleSide, MeshBasicMaterial, MeshPhysicalMaterial, MeshStandardMaterial, Vector2, type Texture,
 } from 'three';
 import { BOARD_HALF, GRID_HALF } from './layout';
-import { contactShadowTexture, feltFuzzTexture, feltRingTextures, walnutTexture } from './textures';
+import { contactShadowTexture, feltFuzzTexture, feltRingTextures } from './textures';
+import { walnutMaps } from './walnut';
 
 /** The shared material set. */
 export interface BoardMaterials {
-  /** Varnished walnut for the slab (top carries the engraved coordinates). */
+  /** Oiled walnut for the slab (top carries the engraved coordinates). */
   walnut: MeshPhysicalMaterial;
-  /** Darker, matte walnut for the inside of the carved cups. */
+  /** Matte walnut for the inside of the carved cups. */
   cupWood: MeshStandardMaterial;
   /** Royal-blue felt with gold embroidery for the entry ring. */
   feltRing: MeshPhysicalMaterial;
@@ -54,8 +55,8 @@ function felt(color: string, fuzz: Texture): MeshPhysicalMaterial {
 
 /** Paints the textures and builds every material. Call once per 3D board. */
 export function createMaterials(): BoardMaterials {
-  const wood = walnutTexture();
-  fitToSquare(wood, BOARD_HALF);
+  const wood = walnutMaps();
+  for (const tex of [wood.map, wood.normalMap, wood.roughnessMap]) fitToSquare(tex, BOARD_HALF);
   const ring = feltRingTextures();
   fitToSquare(ring.map, GRID_HALF);
   fitToSquare(ring.props, GRID_HALF);
@@ -63,11 +64,14 @@ export function createMaterials(): BoardMaterials {
   fuzz.repeat.set(3, 3);
 
   return {
+    // Oiled finish: satin rather than glossy, so only a thin, soft clearcoat on top of the wood.
     walnut: new MeshPhysicalMaterial({
-      map: wood, roughness: 0.42, clearcoat: 0.55, clearcoatRoughness: 0.28,
+      ...wood, normalScale: new Vector2(0.7, 0.7), roughness: 1,
+      clearcoat: 0.18, clearcoatRoughness: 0.38,
     }),
+    // Inside the cups: the same walnut, a shade lighter (end grain catches more light) and matte.
     cupWood: new MeshStandardMaterial({
-      map: wood, color: '#d2b29a', roughness: 0.62, side: DoubleSide,
+      ...wood, normalScale: new Vector2(0.5, 0.5), color: '#c9ab95', roughness: 1.15, side: DoubleSide,
     }),
     feltRing: new MeshPhysicalMaterial({
       map: ring.map, roughnessMap: ring.props, metalnessMap: ring.props, roughness: 1, metalness: 1,

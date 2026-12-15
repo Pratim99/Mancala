@@ -122,7 +122,8 @@ five-wells/
 │   │           ├── overlay.ts      Highlights, arrows, sow preview, last-move marks
 │   │           ├── cameraRig.ts    Camera framing, tilt/top presets, drag controls
 │   │           ├── materials.ts    Physically based walnut, felt, gold and bead materials
-│   │           ├── textures.ts     Procedural walnut grain, felt and embroidery
+│   │           ├── walnut.ts       Procedural PBR walnut: colour, normal and roughness maps
+│           ├── textures.ts     Procedural felt, embroidery and contact shadow
 │   │           ├── labels.ts       Cached sprite labels (badges, step numbers)
 │   │           └── layout.ts       Pure 3D layout math (unit-tested)
 │   └── styles/
@@ -229,11 +230,13 @@ context, it falls back to the flat board and says so in the toolbar.
   field cell. Each opening holds a shallow spherical bowl (felt-lined for wells, with a
   gold rim). The felt ring is a thin extruded band on top. All sizes come from the same
   proportions as the flat board.
-- *Materials:* physically based. Varnished walnut with a clearcoat, felt with a sheen,
+- *Materials:* physically based. Dark oiled walnut (satin, with a thin soft clearcoat), felt with a sheen,
   polished gold, and glossy clearcoated beads, lit by a warm key light that casts bead
   shadows plus a soft room environment for reflections.
-- *Textures are painted in code* (`textures.ts`): walnut grain, engraved coordinates,
-  felt fuzz and the gold embroidery are drawn on canvases at start-up. The embroidery
+- *Textures are painted in code.* `walnut.ts` builds a full PBR walnut set (colour,
+  normal and roughness maps) from growth rings bent into cathedral arches, fine fibre
+  streaks along the grain, open pores, and coordinates engraved into the height map.
+  `textures.ts` paints the felt fuzz and the gold embroidery. The embroidery
   also writes a property map that makes the thread shiny like metal while the felt stays
   matte. Nothing is downloaded, which beats even compressed (KTX2) image textures.
 - *Input:* a click becomes a ray from the camera. Arrows are tested first, then the ray

@@ -1,7 +1,8 @@
 /**
- * Procedural textures for the 3D board, painted on canvases at start-up.
+ * Procedural felt, embroidery and shadow textures for the 3D board, painted
+ * on canvases at start-up (the walnut has its own module, walnut.ts).
  *
- * Painting the walnut grain, felt and embroidery in code means the 3D board
+ * Painting the felt and embroidery in code means the 3D board
  * downloads no image files at all (0 KB of textures instead of the ~1-2 MB a
  * photo-scanned walnut/felt set would cost, even compressed). The trade-off
  * is a few tens of milliseconds of canvas work once, while the 2D board is
@@ -13,10 +14,7 @@
  */
 import { CanvasTexture, LinearMipmapLinearFilter, RepeatWrapping, SRGBColorSpace } from 'three';
 import { RING_CELLS, SIZE, colOf, rowOf } from '../../../core';
-import { BOARD_HALF, FIELD_HALF, GRID_HALF, RING_SPOT_RADIUS, colToX, rowToZ } from './layout';
-
-/** Field file letters for the engraved coordinates. */
-const FILES = 'abcdefgh';
+import { FIELD_HALF, GRID_HALF, RING_SPOT_RADIUS } from './layout';
 
 /** A small deterministic PRNG (mulberry32) so the board looks the same on every load. */
 function rng(seed: number): () => number {
@@ -46,93 +44,6 @@ function toTexture(canvas: HTMLCanvasElement, color: boolean): CanvasTexture {
   tex.minFilter = LinearMipmapLinearFilter;
   tex.anisotropy = 4;
   return tex;
-}
-
-/**
- * Builds a 1-D smooth value-noise function with `n` random knots over [0, 1),
- * interpolated with smoothstep. Used to wobble the wood grain.
- */
-function noise1d(n: number, rand: () => number): (t: number) => number {
-  const knots = Float32Array.from({ length: n + 1 }, () => rand());
-  knots[n] = knots[0];
-  return (t: number) => {
-    const x = (((t % 1) + 1) % 1) * n;
-    const i = Math.floor(x);
-    const f = x - i;
-    const s = f * f * (3 - 2 * f);
-    return knots[i] * (1 - s) + knots[i + 1] * s;
-  };
-}
-
-/**
- * Paints the walnut slab: flowing dark grain over warm brown, a few pores,
- * and the engraved a-h / 1-8 coordinates in the margin. The canvas covers
- * the whole slab (2 * BOARD_HALF world units).
- */
-export function walnutTexture(size = 1024): CanvasTexture {
-  const [canvas, ctx] = makeCanvas(size);
-  const rand = rng(7);
-  const img = ctx.createImageData(size, size);
-  const wobble = noise1d(7, rand);
-  const wobble2 = noise1d(19, rand);
-  const band = noise1d(41, rand);
-  const tone = noise1d(13, rand);
-  const d = img.data;
-  for (let y = 0; y < size; y++) {
-    const v = y / size;
-    for (let x = 0; x < size; x++) {
-      const u = x / size;
-      // Grain runs left-right in long, gently drifting lines; bands vary in darkness.
-      const g = v * 70 + wobble(u * 0.35 + v * 0.15) * 2.2 + wobble2(u * 1.1 + v * 0.6) * 0.45;
-      const line = 0.5 + 0.5 * Math.sin(g * Math.PI * 2);
-      const streak = Math.pow(line, 9) * (0.4 + 0.6 * band(g / 70 + u * 0.03));
-      const fine = 0.5 + 0.5 * Math.sin(g * Math.PI * 2 * 5.7 + u * 7);
-      const warm = 0.85 + 0.3 * tone(v * 0.8 + u * 0.1);
-      const k = (1 - 0.42 * streak - 0.07 * fine) * warm;
-      const i = (y * size + x) * 4;
-      d[i] = 84 * k + 14;
-      d[i + 1] = 50 * k + 9;
-      d[i + 2] = 30 * k + 6;
-      d[i + 3] = 255;
-    }
-  }
-  ctx.putImageData(img, 0, 0);
-  // Open pores: tiny dark flecks.
-  ctx.fillStyle = 'rgba(20, 10, 4, 0.35)';
-  for (let i = 0; i < 2600; i++) ctx.fillRect(rand() * size, rand() * size, 1 + rand() * 2.5, 1);
-  engraveCoordinates(ctx, size);
-  return toTexture(canvas, true);
-}
-
-/** Converts a world X/Z on the slab to walnut-canvas pixels. */
-function slabPx(world: number, size: number): number {
-  return ((world + BOARD_HALF) / (2 * BOARD_HALF)) * size;
-}
-
-/** Engraves file letters above/below and rank numbers beside the field, with a light lower lip. */
-function engraveCoordinates(ctx: CanvasRenderingContext2D, size: number): void {
-  const px = size / (2 * BOARD_HALF);
-  const margin = (BOARD_HALF - GRID_HALF) / 2;
-  ctx.font = `italic 600 ${Math.round(px * 0.27)}px "Palatino Linotype", Palatino, Georgia, serif`;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  /** Draws one engraved glyph: a dark cut with a faint highlight just below it. */
-  const glyph = (text: string, wx: number, wz: number): void => {
-    const x = slabPx(wx, size);
-    const y = slabPx(wz, size);
-    ctx.fillStyle = 'rgba(255, 214, 150, 0.22)';
-    ctx.fillText(text, x, y + px * 0.012);
-    ctx.fillStyle = 'rgba(196, 150, 70, 0.95)';
-    ctx.fillText(text, x, y);
-  };
-  for (let i = 0; i < 8; i++) {
-    const x = colToX(i + 1);
-    const z = rowToZ(i + 1);
-    for (const edge of [-1, 1]) {
-      glyph(FILES[i], x, edge * (GRID_HALF + margin));
-      glyph(String(8 - i), edge * (GRID_HALF + margin), z);
-    }
-  }
 }
 
 /**
