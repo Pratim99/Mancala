@@ -13,5 +13,6 @@ export default defineConfig({
   base: './',
   plugins: [tailwindcss()],
   worker: { format: 'es' },
-  build: { target: 'es2022' },
+  // The lazily loaded 3D chunk is ~630 KB raw / 160 KB gzipped; raise the warning limit to match.
+  build: { target: 'es2022', chunkSizeWarningLimit: 700 },
 });
