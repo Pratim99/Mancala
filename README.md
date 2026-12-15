@@ -10,6 +10,8 @@ mancala cups, an entry ring of **royal blue felt** with **gold embroidered stitc
 and the eight wells lined in coloured felt (crimson for the four outer wells, emerald
 for the four inner pinwheel wells), each ringed in gold thread.
 
+**Play it now:** https://pratim99.github.io/Mancala/
+
 ## Quick start
 
 You need Node.js 18 or newer.
@@ -29,8 +31,9 @@ Other scripts:
 | `npm test` | Run the Vitest suite (about 8 seconds) |
 | `npm run typecheck` | Run the TypeScript compiler in strict mode, no output |
 
-The built site in `dist/` is plain static files, so it can be hosted anywhere (GitHub
-Pages, Netlify, any web server). It must be served over http, not opened from disk,
+The built site in `dist/` is plain static files, so it can be hosted anywhere. This repo
+publishes it to GitHub Pages automatically: `.github/workflows/deploy.yml` runs the
+tests, builds, and deploys on every push to `main`. It must be served over http, not opened from disk,
 because the computer opponent runs in a module Web Worker.
 
 ## The rules in one minute
