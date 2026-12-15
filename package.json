@@ -8,12 +8,14 @@
     "preview": "vite preview",
     "test": "vitest run",
     "typecheck": "tsc -p .",
-    "build:functions": "node scripts/build-functions.mjs"
+    "build:functions": "node scripts/build-functions.mjs",
+    "test:e2e": "node tests/e2e/online.e2e.mjs"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.5",
     "@types/three": "^0.187.0",
     "esbuild": "^0.28.2",
+    "playwright": "^1.63.0",
     "supabase": "^3.6.0",
     "tailwindcss": "^4.3.5",
     "typescript": "^7.0.2",

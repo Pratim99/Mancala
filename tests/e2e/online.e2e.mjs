@@ -1,0 +1,98 @@
+/**
+ * Browser end-to-end test of online play: two separate browsers (two
+ * accounts) play through the real UI, a real Supabase stack and the real
+ * game server function. Every check throws on failure; nothing is mocked.
+ *
+ * Needs: the local stack running (`npx supabase start`, after
+ * `npm run build:functions`) and the dev server started with the stack's URL
+ * and key in .env.local (`npm run dev`). Then:
+ *   npm run test:e2e                 (E2E_BASE_URL defaults to http://localhost:5173/)
+ */
+import assert from 'node:assert/strict';
+import { chromium } from 'playwright';
+
+const BASE = process.env.E2E_BASE_URL ?? 'http://localhost:5173/';
+const tag = Math.random().toString(36).slice(2, 7);
+const browser = await chromium.launch(process.env.PW_CHROMIUM_PATH ? { executablePath: process.env.PW_CHROMIUM_PATH } : {});
+const pageErrors = [];
+
+/** Opens a fresh browser context (separate storage = separate account) using the flat board. */
+async function newPlayer(name) {
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 860 } });
+  await ctx.addInitScript(() => localStorage.setItem('five-wells.board', 'flat'));
+  const page = await ctx.newPage();
+  page.on('pageerror', (e) => pageErrors.push(`${name}: ${e.message}`));
+  page.on('console', (m) => { if (m.type() === 'error') pageErrors.push(`${name}: ${m.text()}`); });
+  return page;
+}
+
+/** Creates an account through the sign-up form. */
+async function signUp(page, name) {
+  await page.getByRole('button', { name: 'New here? Create an account' }).click();
+  await page.fill('input[name=email]', `${name}-${tag}@example.com`);
+  await page.fill('input[name=password]', 'correct-horse-9');
+  await page.fill('input[name=username]', `${name}_${tag}`);
+  await page.getByRole('button', { name: 'Create account' }).click();
+}
+
+/** The move-log lines shown in the panel. */
+async function moveLog(page) {
+  return page.locator('ol li').filter({ hasText: /^\d+\. / }).allTextContents();
+}
+
+/** Plays one full turn (place, then sow) by clicking the first highlighted cells. */
+async function playTurn(page) {
+  await page.locator('rect.hit.clickable').first().click({ timeout: 10_000 }); // place on the ring
+  await page.waitForTimeout(600);
+  await page.locator('rect.hit.clickable').first().click({ timeout: 10_000 }); // pick a sow origin
+  await page.locator('[data-dir]').first().click();                            // pick a direction
+  await page.waitForTimeout(900);
+}
+
+try {
+  const alice = await newPlayer('alice');
+  await alice.goto(BASE);
+  await alice.getByRole('button', { name: 'Online' }).click();
+  await signUp(alice, 'alice');
+  await alice.getByRole('button', { name: 'New game', exact: true }).click();
+  const invite = await alice.getByLabel('Invite link').inputValue();
+  assert.match(invite, /\?game=[A-Z2-9]{6}$/, 'invite link carries a 6-character code');
+
+  const bob = await newPlayer('bob');
+  await bob.goto(invite);
+  await signUp(bob, 'bob');
+  await bob.getByRole('button', { name: 'Resign' }).waitFor();
+  await alice.getByRole('button', { name: 'Resign' }).waitFor();
+
+  // Bob (Light) must not be able to act on Alice's turn.
+  assert.equal(await bob.locator('rect.hit.clickable').count(), 0, 'no clickable cells on the opponent\'s turn');
+
+  for (let turn = 0; turn < 4; turn++) await playTurn(turn % 2 === 0 ? alice : bob);
+  await alice.waitForTimeout(1000);
+  const logA = await moveLog(alice);
+  const logB = await moveLog(bob);
+  assert.equal(logA.length, 4, 'four turns in Alice\'s log');
+  assert.deepEqual(logB, logA, 'both players see the same moves');
+
+  // A reload resumes the same game from the server.
+  await bob.reload();
+  await bob.getByRole('button', { name: 'Resign' }).waitFor();
+  await bob.waitForTimeout(500);
+  assert.deepEqual(await moveLog(bob), logA, 'the game is restored after a reload');
+
+  // Resigning ends the game for both and moves the ratings by 16.
+  await bob.getByRole('button', { name: 'Resign' }).click();
+  await bob.getByRole('button', { name: 'Confirm resign' }).click();
+  await alice.getByRole('heading', { name: 'You win' }).waitFor();
+  await alice.getByText('Dark · 1200 (+16)').waitFor();
+  await bob.getByText('Light · 1200 (-16)').waitFor();
+
+  await alice.getByRole('button', { name: 'View board' }).click();
+  await alice.getByRole('button', { name: 'Back to lobby' }).click();
+  await alice.getByText('Rating 1216 · 1–0–0').waitFor();
+
+  assert.deepEqual(pageErrors, [], 'no errors in either browser console');
+  console.log('online e2e: passed');
+} finally {
+  await browser.close();
+}
