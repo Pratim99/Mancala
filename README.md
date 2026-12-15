@@ -88,6 +88,7 @@ game's first name, Five Wells; the rules are the same).
 
 ### Playing online
 
+<<<<<<< HEAD
 - Choose **Online**, then sign in or create an account (email, password, username).
 - Pick a **game type**, then **New game**: it shows an **invite link** (and a 6-letter
   code). Send it to your opponent; play starts as soon as they open it and sign in.
@@ -99,6 +100,14 @@ game's first name, Five Wells; the rules are the same).
     starts at once and the card offers **Play game N**. Ratings change once, at the end
     of the match.
   - **Casual game · 15+10 · unrated**: a single game that doesn't touch ratings.
+=======
+- Press **Sign in to play online** under the title (or choose the **Online** mode), then sign
+  in or create an account (email, password, username). Once signed in, that button shows
+  your username and rating and takes you back to your online lobby.
+- **New game** creates a game and shows an **invite link** (and a 6-letter code). Send it
+  to your opponent; the game starts as soon as they open it and sign in. Anyone can also
+  type the code into **Join**.
+>>>>>>> origin/main
 - Moves appear on both screens live. Games are saved on the server, so you can close the
   tab, reload, or switch devices: the lobby lists your unfinished games under *Your games*.
 - **Resign** (in a ranked match, **Resign game**) ends the game as a loss. In a ranked

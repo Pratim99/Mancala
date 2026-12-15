@@ -53,8 +53,10 @@ try {
   // Alice starts a ranked match (the default game type) and invites Bob.
   const alice = await newPlayer('alice');
   await alice.goto(BASE);
-  await alice.getByRole('button', { name: 'Online' }).click();
+  // The header's account button is the visible way in: it opens the sign-in form.
+  await alice.getByRole('button', { name: 'Sign in to play online' }).click();
   await signUp(alice, 'alice');
+  await alice.getByRole('button', { name: `alice_${tag} 1200` }).waitFor();
   assert.match(await alice.getByLabel('Game type').locator('option:checked').textContent(), /^Ranked match · best of 5 · 10\+5$/);
   await alice.getByRole('button', { name: 'New game', exact: true }).click();
   const invite = await alice.getByLabel('Invite link').inputValue();
@@ -97,6 +99,7 @@ try {
   await alice.getByText(`alice_${tag} 1 – 0 bob_${tag}`).waitFor();
   await alice.getByText('Game 2 of the match has started; you play Light. Your clock runs from now.').waitFor();
   await alice.getByText('Dark · 1200').waitFor();
+  await alice.getByRole('button', { name: `alice_${tag} 1200` }).waitFor();
   await bob.getByRole('button', { name: 'Play game 2' }).click();
   await alice.getByRole('button', { name: 'Play game 2' }).click();
   await bob.getByText('Ranked match · game 2 of 5 · 10+5').waitFor();
@@ -112,6 +115,8 @@ try {
   await bob.getByText(`You won the match: alice_${tag} conceded at 1–1. Rating +16.`).waitFor();
   await alice.getByText(`bob_${tag} won the match: you conceded at 1–1. Rating -16.`).waitFor();
 
+  await bob.getByRole('button', { name: `bob_${tag} 1216` }).waitFor();
+  await alice.getByRole('button', { name: `alice_${tag} 1184` }).waitFor();
   await bob.getByRole('button', { name: 'Back to lobby' }).click();
   await bob.getByText('Rating 1216 · 1–0–0').waitFor();
 

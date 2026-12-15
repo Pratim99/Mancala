@@ -46,6 +46,8 @@ export interface OnlineBoard {
   clearOnlineGame(): void;
   /** Shows the end-of-game banner. */
   showResult(title: string, detail: string): void;
+  /** Shows who is signed in (null when nobody is), with their rating once known. */
+  showAccount(name: string | null, rating?: number): void;
 }
 
 /** Saved-preference name remembering the game on screen, so a reload returns to it (see ../storage). */
@@ -134,11 +136,13 @@ export class OnlineCoordinator implements OnlineActions {
     if (!user) {
       this.closeGame();
       this.board.clearOnlineGame();
+      this.board.showAccount(null);
       const hint = this.pendingInvite ? 'Sign in or create an account to join the game you were invited to.' : null;
       const slot = this.view.showSignedOut(hint, Boolean(this.config.turnstileSiteKey));
       if (slot) void this.mountCaptcha(slot);
       return;
     }
+    void this.refreshAccount();
     const invite = this.pendingInvite;
     if (invite) {
       this.pendingInvite = null;
@@ -377,7 +381,17 @@ export class OnlineCoordinator implements OnlineActions {
           describeEnd(next, this.side(), players));
       }
       void this.refreshLeaderboard();
+      void this.refreshAccount();
     }
+  }
+
+  /** Reloads the signed-in player's profile and shows their name and rating in the header. */
+  private async refreshAccount(): Promise<void> {
+    const me = this.backend?.user();
+    if (!me) return;
+    await this.loadProfiles([me.id], true);
+    const mine = this.profiles.get(me.id);
+    if (mine && this.backend?.user()?.id === me.id) this.board.showAccount(mine.username, mine.rating);
   }
 
   /** The local player's side in the current game, or null. */
