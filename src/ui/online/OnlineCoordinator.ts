@@ -19,6 +19,7 @@ import { PLAYER_NAMES, type Move, type Player } from '../../core';
 import { OnlineError, createSupabaseBackend, type AuthUser, type OnlineBackend } from '../../online/backend';
 import type { OnlineConfig } from '../../online/config';
 import { isNewer, normalizeCode, sideOf, type GameRequest, type OnlineGame, type Profile } from '../../online/protocol';
+import { Captcha, loadTurnstile } from '../../online/turnstile';
 import { readSaved, writeSaved } from '../storage';
 import { OnlineView, describeEnd, type OnlineActions } from './OnlineView';
 import { turnTimeLeft, turnTimedOut } from '../../online/turnClock';
