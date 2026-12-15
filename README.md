@@ -39,8 +39,10 @@ Other scripts:
 | `npm run test:e2e` | Two-browser online test (needs the local Supabase stack and `npm run dev`) |
 
 The built site in `dist/` is plain static files, so it can be hosted anywhere. This repo
-publishes it to GitHub Pages automatically: `.github/workflows/deploy.yml` runs the
-tests, builds, and deploys on every push to `main` (and, once configured, also updates the online backend; see [Online play: setup](#online-play-setup)). It must be served over http, not opened from disk,
+publishes it automatically: `.github/workflows/deploy.yml` runs the tests, builds, and
+deploys on every push to `main`. It deploys to **Cloudflare Pages** once Cloudflare is set
+up, and to GitHub Pages until then (and, once configured, it also updates the online
+backend; see [Online play: setup](#online-play-setup) and [Cloudflare: setup](#cloudflare-setup)). It must be served over http, not opened from disk,
 because the computer opponent runs in a module Web Worker.
 
 ## The rules in one minute
@@ -106,13 +108,17 @@ sown/
 ├── index.html              Page shell: board, board toolbar and panel containers
 ├── vite.config.ts          Build: Tailwind plugin, worker format, relative base path
 ├── .env.example            Online settings for local development (copy to .env.local)
+├── deploy/
+│   └── headers.ts          Security headers (CSP and others) written to dist/_headers at build
 ├── scripts/
 │   └── build-functions.mjs Bundles server/functions/*.ts into supabase/functions/*/index.js
 ├── server/                 Online play, server side (runs as a Supabase Edge Function)
 │   ├── game/
 │   │   ├── service.ts      Create / join / move / resign / cancel, checked by the rules engine
-│   │   ├── handler.ts      HTTP layer: CORS, sign-in check, request parsing, error codes
-│   │   └── supabaseStore.ts  GameStore over the Supabase database
+│   │   ├── handler.ts      HTTP layer: CORS, sign-in check, request parsing, rate limits, error codes
+│   │   ├── rateLimit.ts    Per-account request limits (general, new games, join attempts)
+│   │   ├── supabaseStore.ts  GameStore over the Supabase database
+│   │   └── supabaseRateLimiter.ts  Rate-limit counters in the database (one atomic upsert)
 │   └── functions/
 │       └── game.ts         Edge Function entry point (wires the handler to Supabase)
 ├── supabase/               Supabase project: config and database migrations
@@ -129,7 +135,8 @@ sown/
 │   ├── online/             Online play, browser side (no DOM)
 │   │   ├── protocol.ts     Shared with the server: game row, requests, move parsing, replay
 │   │   ├── backend.ts      OnlineBackend: accounts, profiles, leaderboard, requests, live updates
-│   │   └── config.ts       Reads VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY
+│   │   ├── turnstile.ts    Cloudflare Turnstile: loads the script, runs the "are you human?" check
+│   │   └── config.ts       Reads VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY / VITE_TURNSTILE_SITE_KEY
 │   ├── ai/                 The computer opponent
 │   │   ├── client.ts       requestAiMove(state, level): runs the search in a Worker
 │   │   ├── worker.ts       Web Worker entry that runs the search off the main thread
@@ -182,9 +189,13 @@ sown/
     ├── layout3d.test.ts    3D layout math: picking, cup shape, bead placement
     ├── storage.test.ts     Saved preferences: namespacing, pre-rename migration, broken storage
     ├── online/
-    │   ├── service.test.ts     Server rules and HTTP handler with an in-memory store
+    │   ├── service.test.ts     Server rules, HTTP handler and rate limits with in-memory fakes
+    │   ├── turnstile.test.ts   The human check: tokens, single use, expiry, script loading
     │   ├── memoryStore.ts      In-memory GameStore used by the unit tests
+    │   ├── memoryRateLimiter.ts  In-memory RateLimiter with a controllable clock
     │   └── supabase.integration.test.ts  Full online game against a real Supabase stack
+    ├── deploy/
+    │   └── headers.test.ts     The generated security headers allow exactly what the build uses
     ├── e2e/
     │   └── online.e2e.mjs      Two browsers play an online game through the real UI
     ├── bench.test.ts       Optional match benchmark (BENCH=1)
@@ -383,6 +394,48 @@ leaderboard). Growing from hobby to thousands of players is a matter of moving t
 Supabase plan and, for sign-up emails, adding your own email provider. See
 [Supabase pricing](https://supabase.com/pricing) for current limits.
 
+### Protection (Cloudflare and rate limits)
+
+Three layers keep bots and floods away from the game, each enforced on a server, so a
+modified browser cannot switch them off.
+
+1. **Hosting on Cloudflare Pages.** The site is served from Cloudflare's global network,
+   which absorbs denial-of-service floods for free and caches the game's files close to
+   every player. `deploy/headers.ts` writes a `_headers` file into each build, and
+   Cloudflare sends these headers with every page:
+   - a **Content Security Policy** that lets the page load scripts only from itself and
+     Cloudflare Turnstile, and connect only to itself and this build's Supabase project
+     (its https API and wss live-update socket). An injected script, a hijacked
+     third-party file or an attempt to send data elsewhere is refused by the browser;
+   - `X-Frame-Options: DENY` and `frame-ancestors 'none'` (no clickjacking in a frame),
+     HSTS (always https), `nosniff`, a strict referrer policy, and a permissions policy
+     that turns off camera, microphone, location and payments;
+   - long-term caching for the hashed files in `assets/`.
+2. **Cloudflare Turnstile on sign-in and sign-up.** The form shows Cloudflare's "are you
+   human?" check (usually invisible work, at most one click). Its one-time token goes to
+   Supabase Auth with the request, and Supabase checks it with Cloudflare before creating
+   an account or trying a password. That stops scripts from mass-creating accounts (which
+   would flood the leaderboard) and from guessing passwords. Each token works once, so the
+   check restarts after every attempt; the submit button is off until a fresh token is
+   held. `src/online/turnstile.ts` loads Cloudflare's script only when the form is shown.
+3. **Per-account rate limits on the game server.** After the sign-in check, the `game`
+   function counts each account's requests in the database (`server/game/rateLimit.ts`):
+
+   | Budget | Limit per account |
+   |---|---|
+   | Any request | 120 per minute |
+   | New games | 20 per 10 minutes |
+   | Join attempts (each tries an invite code) | 30 per 10 minutes |
+
+   A person playing at full speed uses a small part of this (a turn is two requests). Over
+   a limit, the function answers HTTP 429 with a plain message and `Retry-After`. Counters
+   live in the `rate_limits` table, one row per account and budget, updated by one atomic
+   upsert in the `hit_rate_limit` SQL function, so every copy of the function agrees and
+   the table never grows past (accounts x 3) rows. Browsers cannot read the table or call
+   the function. Malformed requests count too.
+
+Supabase Auth adds its own per-IP limits on sign-ups, sign-ins and emails.
+
 ### Online play: setup
 
 **Hosted (production).** One-time steps for the repository owner:
@@ -421,6 +474,38 @@ Accounts created locally need no email confirmation. With the stack and `npm run
 Both also run automatically on every pull request (`.github/workflows/test.yml`), against a
 fresh local Supabase stack. In CI the integration test is required, so it fails instead of
 skipping if the stack's settings are missing. Nothing in these tests is mocked.
+
+### Cloudflare: setup
+
+One-time steps for the repository owner. Until steps 4 and 5 are done the site keeps
+deploying to GitHub Pages, and until steps 1 to 3 are done sign-in has no human check.
+
+1. Create a free Cloudflare account. In the dashboard open **Turnstile > Add widget**:
+   name it "Sown", add the hostnames the game is served from (`sown.pages.dev`,
+   `pratim99.github.io`, `localhost` for development, and any custom domain), choose
+   **Managed** mode, and create it. Note the **site key** and the **secret key**.
+2. In Supabase, open *Authentication > Attack Protection* (Bot and Abuse Protection), turn
+   on **Enable CAPTCHA protection**, choose **Turnstile**, paste the **secret key** and save.
+   Do this together with step 3: from this moment every sign-in must carry a token.
+3. In GitHub, *Settings > Secrets and variables > Actions*, add the variable
+   `VITE_TURNSTILE_SITE_KEY` (the **site key**, which is public).
+4. In Cloudflare, *My Profile > API Tokens > Create Token > Custom token*, with the single
+   permission **Account > Cloudflare Pages > Edit**. Copy your **Account ID** from the
+   dashboard's account home (right-hand side, or the URL).
+5. In GitHub add the secret `CLOUDFLARE_API_TOKEN` and the variable `CLOUDFLARE_ACCOUNT_ID`
+   (optional: `CLOUDFLARE_PAGES_PROJECT`, default `sown`).
+6. Re-run the *Deploy* workflow. The first run creates the Pages project; the job shows
+   the address (`https://sown.pages.dev`, or a suffixed name if that one is taken).
+7. In Supabase *Authentication > URL Configuration*, set **Site URL** to the new address
+   and add it under **Redirect URLs**, so confirmation emails link to the right place.
+
+Later, a custom domain can be added under *Workers & Pages > sown > Custom domains*
+(add it to the Turnstile widget's hostnames too). With the domain on Cloudflare, its
+dashboard also offers WAF and rate-limiting rules in front of the whole site.
+
+**Local development with Turnstile.** Leave `VITE_TURNSTILE_SITE_KEY` empty to skip the
+check (the local Supabase stack has captcha off). To see the widget locally, use
+Cloudflare's test site key `1x00000000000000000000AA`, which always passes.
 
 ## Status and next steps
 

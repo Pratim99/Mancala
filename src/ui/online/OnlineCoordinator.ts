@@ -8,6 +8,9 @@
  * - the OnlineView (the online and leaderboard cards in the panel),
  * - the OnlineBoard (the GameController, which draws and animates the game).
  *
+ * When a Turnstile site key is configured it also runs the "are you human?"
+ * check on the sign-in form and sends its token with each sign-in attempt.
+ *
  * The server is the source of truth. A local move is shown at once and sent
  * in the background; if the server refuses it, the game is reloaded from the
  * server's copy.
@@ -16,6 +19,7 @@ import { PLAYER_NAMES, type Move, type Player } from '../../core';
 import { OnlineError, createSupabaseBackend, type AuthUser, type OnlineBackend } from '../../online/backend';
 import type { OnlineConfig } from '../../online/config';
 import { isNewer, normalizeCode, sideOf, type GameRequest, type OnlineGame, type Profile } from '../../online/protocol';
+
 import { readSaved, writeSaved } from '../storage';
 import { OnlineView, describeEnd, type OnlineActions } from './OnlineView';
 
@@ -67,6 +71,8 @@ export class OnlineCoordinator implements OnlineActions {
   private readonly profiles = new Map<string, Profile>();
   /** Moves are sent one at a time, in order; each send waits for the previous reply. */
   private sendQueue: Promise<void> = Promise.resolve();
+  /** The human check on the sign-in form, while that form is shown. */
+  private captcha: Captcha | null = null;
 
   /** Creates the cards in the panel slots; nothing touches the network until activate(). */
   constructor(
@@ -96,6 +102,7 @@ export class OnlineCoordinator implements OnlineActions {
   /** Online mode was left: stop following the game. The board is reset by the controller. */
   deactivate(): void {
     this.active = false;
+    this.dropCaptcha();
     this.closeGame();
   }
 
@@ -114,10 +121,13 @@ export class OnlineCoordinator implements OnlineActions {
   /** Shows the right screen for `user`: sign-in, an invited or remembered game, or the lobby. */
   private async enter(user: AuthUser | null): Promise<void> {
     void this.refreshLeaderboard();
+    this.dropCaptcha();
     if (!user) {
       this.closeGame();
       this.board.clearOnlineGame();
-      this.view.showSignedOut(this.pendingInvite ? 'Sign in or create an account to join the game you were invited to.' : null);
+      const hint = this.pendingInvite ? 'Sign in or create an account to join the game you were invited to.' : null;
+      const slot = this.view.showSignedOut(hint, Boolean(this.config.turnstileSiteKey));
+      if (slot) void this.mountCaptcha(slot);
       return;
     }
     const invite = this.pendingInvite;
@@ -144,14 +154,18 @@ export class OnlineCoordinator implements OnlineActions {
 
   /** Signs in with email and password; the auth listener then shows the lobby. */
   signIn(email: string, password: string): void {
+    const token = this.captchaToken();
+    if (token === null) return;
     this.view.setMessage('Signing in…');
-    this.backend!.signIn(email, password).then(() => this.view.setMessage(null), (err) => this.fail(err));
+    this.backend!.signIn(email, password, token).then(() => this.view.setMessage(null), (err) => this.fail(err));
   }
 
   /** Creates an account; signs straight in unless the project requires email confirmation. */
   signUp(email: string, password: string, username: string): void {
+    const token = this.captchaToken();
+    if (token === null) return;
     this.view.setMessage('Creating your account…');
-    this.backend!.signUp(email, password, username).then((mustConfirm) => {
+    this.backend!.signUp(email, password, username, token).then((mustConfirm) => {
       this.view.setMessage(mustConfirm ? 'Check your email and click the link to finish creating your account.' : null);
     }, (err) => this.fail(err));
   }
@@ -376,6 +390,41 @@ export class OnlineCoordinator implements OnlineActions {
       this.fail(err);
       return null;
     }
+  }
+
+  // ---------------------------------------------------------------- human check
+
+  /** Loads Turnstile and draws the check into the sign-in form's `slot`. */
+  private async mountCaptcha(slot: HTMLElement): Promise<void> {
+    const siteKey = this.config.turnstileSiteKey;
+    if (!siteKey) return;
+    try {
+      const api = await loadTurnstile();
+      // The form may have been replaced while the script loaded.
+      if (!slot.isConnected) return;
+      this.dropCaptcha();
+      this.captcha = new Captcha(api, slot, siteKey, 'auth', (status) => this.view.setCaptchaStatus(status));
+    } catch {
+      this.view.setCaptchaStatus('error');
+    }
+  }
+
+  /** Removes the human check, if one is showing. */
+  private dropCaptcha(): void {
+    this.captcha?.remove();
+    this.captcha = null;
+  }
+
+  /**
+   * The token to send with a sign-in attempt: undefined when no check is
+   * configured, the fresh token when there is one (the check then restarts,
+   * because tokens work once), or null after telling the player to finish it.
+   */
+  private captchaToken(): string | undefined | null {
+    if (!this.config.turnstileSiteKey) return undefined;
+    const token = this.captcha?.take() ?? null;
+    if (token === null) this.view.setMessage('Please complete the "are you human?" check first.', 'error');
+    return token;
   }
 
   /** Shows an error message in the card. */

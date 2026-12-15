@@ -8,6 +8,7 @@
  */
 import { createClient } from '@supabase/supabase-js';
 import { handleRequest } from '../game/handler';
+import { supabaseRateLimiter } from '../game/supabaseRateLimiter';
 import { supabaseStore } from '../game/supabaseStore';
 
 /** The small part of the Deno global this file uses. */
@@ -31,6 +32,7 @@ const db = createClient(env('SUPABASE_URL'), env('SUPABASE_SERVICE_ROLE_KEY', 'S
 
 const deps = {
   store: supabaseStore(db),
+  rateLimiter: supabaseRateLimiter(db),
   /** Resolves a session token to its account id through Supabase Auth. */
   async authenticate(token: string): Promise<string | null> {
     const { data, error } = await db.auth.getUser(token);
