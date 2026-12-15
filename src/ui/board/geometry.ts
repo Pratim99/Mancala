@@ -3,7 +3,7 @@
  * 1000 x 1000 viewBox, plus the sizes of cups, beads and arrows. Keeping these
  * numbers in one place lets the renderer and the animations agree.
  */
-import { SIZE, colOf, rowOf, type Cell } from '../core';
+import { SIZE, colOf, rowOf, type Cell } from '../../core';
 
 /** The square viewBox edge length. */
 export const VIEW = 1000;

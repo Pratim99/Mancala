@@ -1,5 +1,6 @@
 /**
- * SVG rendering of the Five Wells board. Draws the static walnut board,
+ * SVG rendering of the Five Wells board (the "Simple board" and the board
+ * shown while the 3D board loads). Draws the static walnut board,
  * royal-blue felt ring with gold embroidery, carved cups and felt-lined wells
  * once, then redraws the dynamic layers (ownership tints, beads, highlights,
  * direction arrows, ghost previews) on demand. It owns no game logic: it
@@ -9,51 +10,16 @@ import {
   DIRECTIONS, INNER_WELLS, OUTER_WELLS, PLAYER_NAMES, RING_CELLS, SIZE,
   cellAt, cellName, cloneState, isRing, isWell, ownerOf, sowPath,
   type Cell, type GameState, type Player, type SowMove,
-} from '../core';
-import { clearChildren, sleep, svgEl } from './dom';
+} from '../../../core';
+import { clearChildren, sleep, svgEl } from '../../dom';
 import {
   BEAD_R, CELL, CUP_R, MAX_DRAWN_BEADS, ORIGIN, RING_SPOT_R, VIEW,
   beadOffsets, cellCenter, cellCorner, type Point,
-} from './geometry';
+} from '../geometry';
+import {
+  EMPTY_OVERLAY, type ArrowSpec, type BoardHandlers, type BoardRenderer, type OverlaySpec, type StaleCheck,
+} from '../types';
 import { DEF, buildDefs, ref } from './svgDefs';
-
-/** Callbacks the view raises on user input; the controller decides what they mean. */
-export interface BoardHandlers {
-  /** A grid cell was clicked or tapped. */
-  onCellClick(cell: Cell): void;
-  /** A direction arrow (index into DIRECTIONS) was clicked or tapped. */
-  onArrowClick(dir: number, pointerType: string): void;
-  /** The pointer entered (dir) or left (null) a direction arrow. */
-  onArrowHover(dir: number | null): void;
-  /** Somewhere that is neither a cell nor an arrow was clicked. */
-  onBackgroundClick(): void;
-}
-
-/** One of the eight arrows drawn around a selected cell. */
-export interface ArrowSpec {
-  dir: number;
-  enabled: boolean;
-}
-
-/** Everything drawn on top of the position: highlights, selection, arrows, previews. */
-export interface OverlaySpec {
-  /** Cells the mover may click right now (pulsing gold rings). */
-  targets: readonly Cell[];
-  /** The cell chosen to sow from, if any. */
-  selected: Cell | null;
-  /** Arrows around the selected cell. */
-  arrows: readonly ArrowSpec[];
-  /** Ghost beads for a previewed sow. */
-  ghost: { path: readonly Cell[]; player: Player; dir: number } | null;
-  /** The previous turn's placement and sow, drawn faintly for orientation. */
-  lastPlace: Cell | null;
-  lastSow: { from: Cell; path: readonly Cell[] } | null;
-}
-
-/** An overlay with nothing on it. */
-export const EMPTY_OVERLAY: OverlaySpec = {
-  targets: [], selected: null, arrows: [], ghost: null, lastPlace: null, lastSow: null,
-};
 
 /** Milliseconds between bead drops in the sow animation. */
 const DROP_MS = 120;
@@ -67,7 +33,7 @@ const FIELD_MAX = ORIGIN + CELL * (SIZE - 1);
 const GRID_MAX = ORIGIN + CELL * SIZE;
 
 /** Renders the board into an SVG and keeps references to its dynamic layers. */
-export class BoardView {
+export class BoardView implements BoardRenderer {
   /** The root SVG element (already inserted into the container). */
   readonly svg: SVGSVGElement;
   private readonly ownershipLayer: SVGGElement;
@@ -480,7 +446,7 @@ export class BoardView {
    * a time along the path. Stops early (without drawing) once `isStale()`
    * turns true, e.g. after New game or Undo.
    */
-  async animateSow(prev: GameState, move: SowMove, isStale: () => boolean): Promise<void> {
+  async animateSow(prev: GameState, move: SowMove, isStale: StaleCheck): Promise<void> {
     const me = prev.toMove;
     const count = prev.beads[move.from][me];
     const path = sowPath(move.from, move.dir, count) ?? [];
@@ -499,7 +465,7 @@ export class BoardView {
   }
 
   /** Animates a placement by dropping the new bead into its ring cell. */
-  async animatePlace(next: GameState, cell: Cell, player: Player, isStale: () => boolean): Promise<void> {
+  async animatePlace(next: GameState, cell: Cell, player: Player, isStale: StaleCheck): Promise<void> {
     this.renderOverlay(EMPTY_OVERLAY);
     this.renderPosition(next, { cell, player });
     await sleep(DROP_MS * 2);

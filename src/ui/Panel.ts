@@ -3,11 +3,16 @@
  * squares, the turn counter, buttons, mode selector, move log and the
  * collapsible "How to play" rules. Builds its DOM once and updates text and
  * classes on each render; user actions go out through PanelHandlers.
+ *
+ * Styling is Tailwind utilities (palette in styles/main.css). Small Motion
+ * animations mark changes: a captured well's pip pops, the status line
+ * fades to its new text, and new log lines slide in.
  */
 import {
   PLAYER_NAMES, squaresOwned, wellsOwned, type GameState, type Player,
 } from '../core';
 import type { AiLevel } from '../ai/client';
+import { animateEl } from './board/motion';
 import { clearChildren, htmlEl } from './dom';
 import { stepText, turnCounter } from './notation';
 import { isComputer, type GameMode, type Settings } from './settings';
@@ -37,6 +42,8 @@ interface PlayerCard {
   wells: HTMLElement;
   wellPips: HTMLElement[];
   squares: HTMLElement;
+  /** Wells owned at the last render (-1 before the first), to animate changes. */
+  owned: number;
 }
 
 /** The rules summary shown inside the "How to play" disclosure. */
@@ -45,7 +52,7 @@ const RULES_HTML = `
   <p><strong>Board.</strong> An 8&times;8 field of cups, framed by a 36-cell <em>entry ring</em> of blue felt.
      Dark moves first; each player starts with 28 beads.</p>
   <p><strong>Each turn</strong></p>
-  <ol>
+  <ol class="list-decimal pl-5">
     <li><strong>Place</strong> one bead from your supply on any ring cell (skipped once your supply is empty).</li>
     <li><strong>Sow</strong>: choose a cell holding at least one of your beads. Lift <em>all</em> your beads there
       (your opponent's stay) and drop one per cell in a straight line, in any of 8 directions.
@@ -81,31 +88,36 @@ export class Panel {
   constructor(root: HTMLElement, private readonly handlers: PanelHandlers) {
     clearChildren(root);
     root.append(
-      htmlEl('header', { class: 'panel-head' }, [
-        htmlEl('h1', {}, ['Five Wells']),
-        htmlEl('p', { class: 'tagline' }, ['Sow the line, hold the wells']),
+      htmlEl('header', { class: 'pt-1 text-center' }, [
+        htmlEl('h1', {
+          class: 'bg-gradient-to-b from-gold-hi via-gold to-gold-lo bg-clip-text font-serif text-4xl tracking-[0.08em] text-transparent [font-variant:small-caps]',
+        }, ['Five Wells']),
+        htmlEl('p', { class: 'mt-0.5 font-serif text-[0.95rem] italic tracking-wide text-ink-dim' }, ['❧ Sow the line, hold the wells ❧']),
       ]),
     );
 
-    this.statusDot = htmlEl('span', { class: 'bead-icon' });
-    this.statusText = htmlEl('span', { class: 'status-text' });
-    this.thinking = htmlEl('span', { class: 'thinking', hidden: '' }, ['Computer is thinking', htmlEl('span', { class: 'dots' }, ['…'])]);
-    this.turnMain = htmlEl('div', { class: 'turn-main' });
-    this.turnSub = htmlEl('div', { class: 'turn-sub' });
-    root.append(htmlEl('section', { class: 'card status-card', 'aria-live': 'polite' }, [
-      htmlEl('div', { class: 'status-line' }, [this.statusDot, this.statusText]),
+    this.statusDot = htmlEl('span', { class: 'inline-block size-[18px] flex-none rounded-full shadow-[0_2px_3px_rgb(0_0_0/0.55)]' });
+    this.statusText = htmlEl('span', { class: 'leading-snug' });
+    this.thinking = htmlEl('span', { class: 'mt-1.5 block animate-pulse text-sm italic text-gold-hi', hidden: '' }, ['Computer is thinking…']);
+    this.turnMain = htmlEl('div', { class: 'font-serif tracking-wide text-gold-hi [font-variant:small-caps]' });
+    this.turnSub = htmlEl('div', { class: 'text-right italic text-[#cdd6f5]' });
+    root.append(htmlEl('section', {
+      class: 'rounded-xl border border-dashed border-gold-hi/60 bg-gradient-to-b from-royal/70 to-royal-deep/90 px-4 py-3 shadow-card outline outline-1 outline-offset-[3px] outline-gold-hi/20',
+      'aria-live': 'polite',
+    }, [
+      htmlEl('div', { class: 'flex items-center gap-2.5 text-[1.05rem]' }, [this.statusDot, this.statusText]),
       this.thinking,
-      htmlEl('div', { class: 'turn-counter' }, [this.turnMain, this.turnSub]),
+      htmlEl('div', { class: 'mt-2.5 flex items-baseline justify-between gap-2 border-t border-gold-hi/25 pt-2 text-sm' }, [this.turnMain, this.turnSub]),
     ]));
 
     this.cards = [this.buildPlayerCard(0), this.buildPlayerCard(1)];
-    root.append(htmlEl('section', { class: 'players' }, [this.cards[0].root, this.cards[1].root]));
+    root.append(htmlEl('section', { class: 'grid grid-cols-2 gap-2.5' }, [this.cards[0].root, this.cards[1].root]));
 
-    const newBtn = htmlEl('button', { type: 'button', class: 'btn btn-gold' }, ['New game']);
+    const newBtn = htmlEl('button', { type: 'button', class: 'btn btn-gold flex-1' }, ['New game']);
     newBtn.addEventListener('click', () => this.handlers.onNewGame());
-    this.undoBtn = htmlEl('button', { type: 'button', class: 'btn', title: 'Undo (Ctrl+Z)' }, ['Undo']);
+    this.undoBtn = htmlEl('button', { type: 'button', class: 'btn flex-1', title: 'Undo (Ctrl+Z)' }, ['Undo']);
     this.undoBtn.addEventListener('click', () => this.handlers.onUndo());
-    root.append(htmlEl('div', { class: 'button-row' }, [newBtn, this.undoBtn]));
+    root.append(htmlEl('div', { class: 'flex gap-2.5' }, [newBtn, this.undoBtn]));
 
     this.modeButtons = {
       hotseat: this.buildModeButton('hotseat', '2 players'),
@@ -115,54 +127,76 @@ export class Panel {
     this.levelSelect = this.buildSelect('level', [['easy', 'Easy'], ['medium', 'Medium'], ['hard', 'Hard']]);
     this.sideSelect.addEventListener('change', () => this.emitSettings({ humanSide: Number(this.sideSelect.value) as Player }));
     this.levelSelect.addEventListener('change', () => this.emitSettings({ level: this.levelSelect.value as AiLevel }));
-    this.aiOptions = htmlEl('div', { class: 'ai-options' }, [
-      htmlEl('label', {}, ['You play', this.sideSelect]),
-      htmlEl('label', {}, ['Level', this.levelSelect]),
+    const label = 'flex flex-col gap-1 text-xs uppercase tracking-wider text-ink-faint';
+    this.aiOptions = htmlEl('div', { class: 'mt-3 grid grid-cols-2 gap-2.5' }, [
+      htmlEl('label', { class: label }, ['You play', this.sideSelect]),
+      htmlEl('label', { class: label }, ['Level', this.levelSelect]),
     ]);
-    root.append(htmlEl('section', { class: 'card mode-card' }, [
-      htmlEl('div', { class: 'segmented', role: 'group', 'aria-label': 'Game mode' }, [this.modeButtons.hotseat, this.modeButtons.ai]),
+    root.append(htmlEl('section', { class: 'card' }, [
+      htmlEl('div', {
+        class: 'flex overflow-hidden rounded-lg border border-gold/45',
+        role: 'group',
+        'aria-label': 'Game mode',
+      }, [this.modeButtons.hotseat, this.modeButtons.ai]),
       this.aiOptions,
     ]));
 
-    this.logList = htmlEl('ol', { class: 'log-list' });
-    root.append(htmlEl('section', { class: 'card log-card' }, [
-      htmlEl('h2', {}, ['Move log']),
-      htmlEl('div', { class: 'log-scroll' }, [this.logList]),
+    this.logList = htmlEl('ol', { class: 'm-0 list-none p-0 text-[0.84rem] leading-relaxed tabular-nums' });
+    root.append(htmlEl('section', { class: 'card' }, [
+      htmlEl('h2', { class: 'mb-1.5 font-serif text-base tracking-[0.08em] text-gold [font-variant:small-caps]' }, ['Move log']),
+      htmlEl('div', { class: 'max-h-44 overflow-y-auto [scrollbar-color:rgb(226_182_90/0.4)_transparent] [scrollbar-width:thin]' }, [this.logList]),
     ]));
 
-    const rules = htmlEl('div', { class: 'rules-body' });
+    const rules = htmlEl('div', {
+      class: 'mt-2 space-y-2 text-[0.86rem] leading-relaxed text-ink-dim [&_kbd]:rounded [&_kbd]:border [&_kbd]:border-gold/45 [&_kbd]:px-1 [&_kbd]:text-[0.8em] [&_strong]:font-semibold [&_strong]:text-ink',
+    });
     rules.innerHTML = RULES_HTML;
-    root.append(htmlEl('details', { class: 'card rules-card' }, [htmlEl('summary', {}, ['How to play']), rules]));
+    const summary = htmlEl('summary', {
+      class: 'flex cursor-pointer list-none items-center gap-1.5 font-serif text-base tracking-[0.08em] text-gold [font-variant:small-caps] [&::-webkit-details-marker]:hidden '
+        + 'before:inline-block before:transition-transform before:content-["▸"] group-open:before:rotate-90 focus-visible:outline-2 focus-visible:outline-gold-hi',
+    }, ['How to play']);
+    root.append(htmlEl('details', { class: 'card group' }, [summary, rules]));
   }
 
   /** Creates the score card for one player. */
   private buildPlayerCard(p: Player): PlayerCard {
-    const tag = htmlEl('span', { class: 'player-tag' });
-    const supply = htmlEl('span', { class: 'stat-value' });
-    const wells = htmlEl('span', { class: 'stat-value' });
-    const squares = htmlEl('span', { class: 'stat-value' });
-    const wellPips = Array.from({ length: 5 }, () => htmlEl('span', { class: 'pip' }));
-    const root = htmlEl('div', { class: `card player-card player-${p}` }, [
-      htmlEl('div', { class: 'player-name' }, [htmlEl('span', { class: `bead-icon bead-${p}` }), PLAYER_NAMES[p], tag]),
-      htmlEl('dl', { class: 'stats' }, [
-        htmlEl('dt', {}, ['Supply']), htmlEl('dd', {}, [supply]),
-        htmlEl('dt', {}, ['Wells']), htmlEl('dd', {}, [wells, htmlEl('span', { class: 'pips' }, wellPips)]),
-        htmlEl('dt', {}, ['Squares']), htmlEl('dd', {}, [squares]),
+    const tag = htmlEl('span', { class: 'ml-auto text-[0.68rem] uppercase tracking-widest text-gold' });
+    const supply = htmlEl('span', { class: 'tabular-nums text-ink' });
+    const wells = htmlEl('span', { class: 'tabular-nums text-ink' });
+    const squares = htmlEl('span', { class: 'tabular-nums text-ink' });
+    const wellPips = Array.from({ length: 5 }, () => htmlEl('span', { class: 'size-[7px] rounded-full border border-gold/60' }));
+    const dt = 'text-ink-faint';
+    const dd = 'm-0 flex items-center justify-end gap-1.5 whitespace-nowrap';
+    const root = htmlEl('div', { class: 'card px-3 py-2.5 transition-shadow duration-300' }, [
+      htmlEl('div', { class: 'flex items-center gap-2 font-serif text-[1.05rem] tracking-wide' }, [
+        htmlEl('span', { class: `inline-block size-4 flex-none rounded-full bead-${p} shadow-[0_2px_3px_rgb(0_0_0/0.55)]` }), PLAYER_NAMES[p], tag,
+      ]),
+      htmlEl('dl', { class: 'mt-2 grid grid-cols-[auto_1fr] gap-x-2.5 gap-y-0.5 text-sm' }, [
+        htmlEl('dt', { class: dt }, ['Supply']), htmlEl('dd', { class: dd }, [supply]),
+        htmlEl('dt', { class: dt }, ['Wells']), htmlEl('dd', { class: dd }, [wells, htmlEl('span', { class: 'inline-flex gap-[3px]' }, wellPips)]),
+        htmlEl('dt', { class: dt }, ['Squares']), htmlEl('dd', { class: dd }, [squares]),
       ]),
     ]);
-    return { root, tag, supply, wells, wellPips, squares };
+    return { root, tag, supply, wells, wellPips, squares, owned: -1 };
   }
 
   /** Creates one button of the hot-seat / vs-computer segmented control. */
   private buildModeButton(mode: GameMode, label: string): HTMLButtonElement {
-    const btn = htmlEl('button', { type: 'button', class: 'seg' }, [label]);
+    const btn = htmlEl('button', {
+      type: 'button',
+      class: 'flex-1 px-2 py-1.5 text-[0.92rem] text-ink-dim transition-colors duration-150 not-first:border-l not-first:border-gold/35 hover:text-ink '
+        + 'aria-pressed:bg-gradient-to-b aria-pressed:from-[#2a4fbf] aria-pressed:to-royal aria-pressed:text-white focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-gold-hi',
+    }, [label]);
     btn.addEventListener('click', () => this.emitSettings({ mode }));
     return btn;
   }
 
   /** Creates a <select> with the given [value, label] options. */
   private buildSelect(name: string, options: [string, string][]): HTMLSelectElement {
-    const sel = htmlEl('select', { name });
+    const sel = htmlEl('select', {
+      name,
+      class: 'rounded-md border border-gold/40 bg-walnut-900 px-1.5 py-1 text-sm normal-case tracking-normal text-ink focus-visible:outline-2 focus-visible:outline-gold-hi',
+    });
     for (const [value, label] of options) sel.append(htmlEl('option', { value }, [label]));
     return sel;
   }
@@ -179,12 +213,13 @@ export class Panel {
     this.settings = settings;
     const over = state.phase === 'over';
 
-    this.statusDot.className = `bead-icon bead-${state.toMove}`;
+    this.statusDot.classList.toggle('bead-0', state.toMove === 0);
+    this.statusDot.classList.toggle('bead-1', state.toMove === 1);
     this.statusDot.hidden = over;
     const computerMoving = !over && isComputer(settings, state.toMove);
-    this.statusText.textContent = computerMoving
+    this.setStatus(computerMoving
       ? `${PLAYER_NAMES[state.toMove]} (computer) — ${state.phase === 'place' ? 'placing' : 'sowing'}`
-      : stepText(state);
+      : stepText(state));
     this.thinking.hidden = !model.aiThinking;
     const counter = turnCounter(state);
     this.turnMain.textContent = counter.main;
@@ -193,17 +228,18 @@ export class Panel {
     for (const p of [0, 1] as const) {
       const card = this.cards[p];
       const owned = wellsOwned(state, p);
-      card.root.classList.toggle('active', !over && state.toMove === p);
+      card.root.classList.toggle('shadow-glow', !over && state.toMove === p);
+      card.root.classList.toggle('border-gold-hi/70', !over && state.toMove === p);
       card.tag.textContent = settings.mode === 'ai' ? (isComputer(settings, p) ? 'Computer' : 'You') : '';
       card.supply.textContent = String(state.supply[p]);
       card.wells.textContent = `${owned} / ${state.wellsToWin}`;
-      card.wellPips.forEach((pip, i) => pip.classList.toggle('on', i < owned));
+      card.wellPips.forEach((pip, i) => pip.classList.toggle('pip-on', i < owned));
+      if (card.owned >= 0 && owned > card.owned) this.pop(card.wellPips.slice(card.owned, owned));
+      card.owned = owned;
       card.squares.textContent = String(squaresOwned(state, p));
     }
 
     this.undoBtn.disabled = !model.canUndo;
-    this.modeButtons.hotseat.classList.toggle('on', settings.mode === 'hotseat');
-    this.modeButtons.ai.classList.toggle('on', settings.mode === 'ai');
     this.modeButtons.hotseat.setAttribute('aria-pressed', String(settings.mode === 'hotseat'));
     this.modeButtons.ai.setAttribute('aria-pressed', String(settings.mode === 'ai'));
     this.aiOptions.hidden = settings.mode !== 'ai';
@@ -222,15 +258,36 @@ export class Panel {
     this.lastLog = log;
     clearChildren(this.logList);
     if (log.length === 0) {
-      this.logList.append(htmlEl('li', { class: 'log-empty' }, ['No moves yet.']));
+      this.logList.append(htmlEl('li', { class: 'italic text-ink-faint' }, ['No moves yet.']));
     }
-    for (const entry of log) {
-      for (const line of entry) {
-        const dark = / Dark: /.test(line);
-        this.logList.append(htmlEl('li', { class: dark ? 'log-dark' : 'log-light' }, [line]));
-      }
-    }
+    const lines = log.flat();
+    lines.forEach((line, i) => {
+      const dark = / Dark: /.test(line);
+      const last = i === lines.length - 1;
+      const dot = dark ? 'before:bg-[#08080a] before:ring-1 before:ring-white/25' : 'before:bg-[#f1e8d4]';
+      this.logList.append(htmlEl('li', {
+        class: `relative pl-3.5 before:absolute before:left-0.5 before:top-[0.6em] before:size-[7px] before:rounded-full ${dot} ${last ? 'text-ink' : 'text-ink-dim'}`,
+      }, [line]));
+    });
     const scroller = this.logList.parentElement;
     if (scroller) scroller.scrollTop = scroller.scrollHeight;
+    const newest = this.logList.lastElementChild;
+    if (newest && lines.length > 0) {
+      void animateEl(newest, { opacity: [0, 1], transform: ['translateX(-6px)', 'none'] }, { duration: 0.25 });
+    }
+  }
+
+  /** Replaces the status text, fading the new text in when it actually changed. */
+  private setStatus(text: string): void {
+    if (this.statusText.textContent === text) return;
+    this.statusText.textContent = text;
+    void animateEl(this.statusText, { opacity: [0.2, 1] }, { duration: 0.3 });
+  }
+
+  /** Gives newly filled well pips a quick spring "pop". */
+  private pop(pips: HTMLElement[]): void {
+    for (const pip of pips) {
+      void animateEl(pip, { transform: ['scale(0.3)', 'scale(1.6)', 'scale(1)'] }, { duration: 0.45, ease: 'easeOut' });
+    }
   }
 }

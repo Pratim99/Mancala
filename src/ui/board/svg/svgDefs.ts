@@ -4,7 +4,7 @@
  * glow, and the glass/pearl bead gradients. Everything is generated from
  * SVG primitives so the game needs no image files.
  */
-import { svgEl } from './dom';
+import { svgEl } from '../../dom';
 
 /** Ids of every paint server and filter defined here, so callers avoid typos. */
 export const DEF = {

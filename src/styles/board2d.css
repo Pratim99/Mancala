@@ -1,0 +1,154 @@
+/*
+ * Styles for the flat SVG board (board/svg/BoardView): engraved coordinates,
+ * ownership tints, beads, badges, highlights, arrows and sow previews.
+ * Plain CSS because these classes live on SVG elements created in code.
+ */
+
+.board-svg {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+
+.board-static {
+  border-radius: 3%;
+  /* Own compositing layer: the filtered wood/felt artwork is rasterised once, not on every bead redraw. */
+  will-change: transform;
+  filter: drop-shadow(0 18px 30px rgba(0, 0, 0, 0.65)) drop-shadow(0 2px 4px rgba(0, 0, 0, 0.6));
+}
+
+/* ------------------------------------------------------------------ SVG text */
+
+.coord {
+  font-family: var(--font-serif);
+  font-size: 23px;
+  font-style: italic;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  fill: #d9b46c;
+  fill-opacity: 0.7;
+  text-anchor: middle;
+  dominant-baseline: middle;
+}
+
+/* ------------------------------------------------------------------ ownership */
+
+.own-tint { pointer-events: none; }
+.own-tint.own-dark { fill: #07060a; fill-opacity: 0.4; stroke: #000; stroke-opacity: 0.35; stroke-width: 1; }
+.own-tint.own-light { fill: #fff0d2; fill-opacity: 0.15; stroke: #fff0d2; stroke-opacity: 0.25; stroke-width: 1; }
+.own-halo { fill: none; stroke-width: 3.2; pointer-events: none; }
+.own-halo.own-dark { stroke: #0a0a0e; stroke-opacity: 0.9; }
+.own-halo.own-light { stroke: #fbf1dc; stroke-opacity: 0.85; }
+.tie-text {
+  font-family: var(--font-serif);
+  font-size: 12px;
+  font-weight: 700;
+  text-anchor: middle;
+}
+.tie-text.own-dark { fill: #f3e7c9; }
+.tie-text.own-light { fill: #1a1410; }
+
+/* ------------------------------------------------------------------ beads */
+
+.bead { transform-box: fill-box; }
+.bead-drop { animation: bead-drop 210ms cubic-bezier(0.3, 0, 0.6, 1.4) both; }
+@keyframes bead-drop {
+  from { transform: translateY(-26px) scale(1.08); opacity: 0; }
+  60% { opacity: 1; }
+  to { transform: none; opacity: 1; }
+}
+.bead-ghost { opacity: 0.55; }
+
+.badge rect { stroke: var(--color-gold); stroke-width: 1.5; filter: drop-shadow(0 1.5px 1.5px rgba(0, 0, 0, 0.6)); }
+.badge text {
+  font-family: var(--font-serif);
+  font-size: 15.5px;
+  font-weight: 700;
+  text-anchor: middle;
+}
+.badge-dark rect { fill: #111116; }
+.badge-dark text { fill: #f3e7c9; }
+.badge-light rect { fill: #f6efe0; }
+.badge-light text { fill: #20160e; }
+
+/* ------------------------------------------------------------------ highlights */
+
+.hit { cursor: default; }
+.hit.clickable { cursor: pointer; }
+
+.target-ring {
+  fill: rgba(248, 221, 150, 0.09);
+  stroke: var(--color-gold-hi);
+  stroke-width: 2.4;
+  animation: pulse 1.8s ease-in-out infinite;
+}
+@keyframes pulse {
+  0%, 100% { stroke-opacity: 0.55; }
+  50% { stroke-opacity: 1; }
+}
+
+.selected-ring {
+  fill: rgba(248, 221, 150, 0.14);
+  stroke: #ffe7a3;
+  stroke-width: 3.4;
+}
+
+.last-place { fill: none; stroke: #f8dd96; stroke-opacity: 0.55; stroke-width: 1.6; stroke-dasharray: 2 4; }
+.last-sow {
+  fill: none;
+  stroke: #f8dd96;
+  stroke-opacity: 0.28;
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 1 9;
+}
+.last-sow-origin { fill: none; stroke: #f8dd96; stroke-opacity: 0.45; stroke-width: 1.5; }
+
+/* ------------------------------------------------------------------ arrows & ghosts */
+
+.arrow { cursor: pointer; }
+.arrow-hit { fill: transparent; }
+.arrow-disc {
+  fill: url(#fw-gold);
+  stroke: #3b2208;
+  stroke-width: 1.4;
+  filter: drop-shadow(0 2px 2px rgba(0, 0, 0, 0.6));
+  transition: transform 120ms ease;
+}
+.arrow-chevron {
+  fill: none;
+  stroke: #2a1704;
+  stroke-width: 2.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.arrow:hover .arrow-disc, .arrow.active .arrow-disc { transform: scale(1.18); fill: #ffe7a3; }
+.arrow.disabled { pointer-events: none; opacity: 0.22; }
+.arrow.disabled .arrow-disc { fill: #6b5a40; }
+
+.ghost-line {
+  fill: none;
+  stroke: #ffe7a3;
+  stroke-width: 3;
+  stroke-opacity: 0.75;
+  stroke-dasharray: 6 6;
+  stroke-linecap: round;
+}
+.ghost-ring { fill: rgba(255, 231, 163, 0.1); stroke: #ffe7a3; stroke-width: 2; stroke-opacity: 0.8; }
+.ghost-index {
+  font-family: var(--font-serif);
+  font-size: 13px;
+  font-weight: 700;
+  fill: #ffe7a3;
+  paint-order: stroke;
+  stroke: #1a0e05;
+  stroke-width: 3;
+}
+

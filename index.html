@@ -9,11 +9,12 @@
     <title>Five Wells</title>
   </head>
   <body>
-    <main class="app">
+    <main class="flex min-h-screen flex-col items-center justify-center gap-[clamp(16px,2.5vw,36px)] px-[clamp(10px,2vw,28px)] py-[clamp(10px,2.2vh,28px)] min-[861px]:flex-row min-[861px]:items-start">
       <div class="board-wrap">
-        <div id="board" class="board"></div>
+        <div id="board" class="relative aspect-square w-full"></div>
+        <div id="board-tools" class="mt-2.5 h-9"></div>
       </div>
-      <aside id="panel" class="panel" aria-label="Game panel"></aside>
+      <aside id="panel" class="flex w-full max-w-[720px] flex-col gap-3 min-[861px]:w-[340px] min-[861px]:flex-none" aria-label="Game panel"></aside>
     </main>
     <script type="module" src="/src/main.ts"></script>
   </body>
