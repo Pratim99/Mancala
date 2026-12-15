@@ -71,6 +71,7 @@ export type GameErrorCode =
   | 'forbidden'
   | 'conflict'
   | 'illegal_move'
+  | 'rate_limited'
   | 'server_error';
 
 /** The game function's reply: the updated game, or an error. */

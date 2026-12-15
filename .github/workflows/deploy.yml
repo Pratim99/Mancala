@@ -2,12 +2,15 @@
 #   1. backend: applies database migrations and deploys the `game` server
 #      function to Supabase (skipped until the Supabase secrets are set);
 #   2. build:   tests and builds the site, with the online settings baked in;
-#   3. deploy:  publishes the site to GitHub Pages.
+#   3. deploy:  publishes the site to Cloudflare Pages once Cloudflare is set
+#      up, otherwise to GitHub Pages as before.
 #
 # Repository settings used (Settings > Secrets and variables > Actions):
-#   Variables: SUPABASE_PROJECT_REF, VITE_SUPABASE_URL, VITE_SUPABASE_ANON_KEY
-#   Secrets:   SUPABASE_ACCESS_TOKEN, SUPABASE_DB_PASSWORD
-# Without them the site still deploys, with online play hidden.
+#   Variables: SUPABASE_PROJECT_REF, VITE_SUPABASE_URL, VITE_SUPABASE_ANON_KEY,
+#              VITE_TURNSTILE_SITE_KEY, CLOUDFLARE_ACCOUNT_ID,
+#              CLOUDFLARE_PAGES_PROJECT (optional, default "five-wells")
+#   Secrets:   SUPABASE_ACCESS_TOKEN, SUPABASE_DB_PASSWORD, CLOUDFLARE_API_TOKEN
+# Without the Supabase settings the site still deploys, with online play hidden.
 name: Deploy
 
 on:
@@ -19,6 +22,7 @@ permissions:
   contents: read
   pages: write
   id-token: write
+  deployments: write
 
 concurrency:
   group: pages
@@ -54,9 +58,12 @@ jobs:
   build:
     needs: backend
     runs-on: ubuntu-latest
+    outputs:
+      target: ${{ steps.target.outputs.target }}
     env:
       VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
       VITE_SUPABASE_ANON_KEY: ${{ vars.VITE_SUPABASE_ANON_KEY }}
+      VITE_TURNSTILE_SITE_KEY: ${{ vars.VITE_TURNSTILE_SITE_KEY }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -66,12 +73,74 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
+      # Cloudflare Pages when its token and account are set, otherwise GitHub Pages.
+      - id: target
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -n "$CLOUDFLARE_API_TOKEN" ] && [ -n "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "target=cloudflare" >> "$GITHUB_OUTPUT"
+          else
+            echo "target=github" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: site
+          path: dist
+          include-hidden-files: true
       - uses: actions/upload-pages-artifact@v3
+        if: steps.target.outputs.target == 'github'
         with:
           path: dist
 
-  deploy:
+  cloudflare:
     needs: build
+    if: needs.build.outputs.target == 'cloudflare'
+    runs-on: ubuntu-latest
+    environment:
+      name: cloudflare-pages
+      url: ${{ steps.url.outputs.url }}
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+      PROJECT: ${{ vars.CLOUDFLARE_PAGES_PROJECT || 'five-wells' }}
+    steps:
+      # The checkout gives wrangler-action a package.json to install wrangler next to.
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: site
+          path: dist
+      # Creates the Pages project on the first deploy, so no clicks are needed in
+      # Cloudflare, and reads its address (name.pages.dev, or a suffixed name
+      # if that one was taken).
+      - name: Create the Pages project if it does not exist
+        id: url
+        run: |
+          api="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pages/projects"
+          auth="Authorization: Bearer $CLOUDFLARE_API_TOKEN"
+          status=$(curl -sS -o project.json -w '%{http_code}' -H "$auth" "$api/$PROJECT")
+          if [ "$status" = "404" ]; then
+            curl -fsS -X POST "$api" -H "$auth" -H "Content-Type: application/json" \
+              --data "{\"name\":\"$PROJECT\",\"production_branch\":\"main\"}" -o project.json
+            echo "Created Cloudflare Pages project $PROJECT"
+          elif [ "$status" != "200" ]; then
+            echo "::error::Cloudflare API answered HTTP $status; check CLOUDFLARE_API_TOKEN (needs Account > Cloudflare Pages > Edit) and CLOUDFLARE_ACCOUNT_ID."
+            exit 1
+          fi
+          echo "url=https://$(jq -r '.result.subdomain' project.json)" >> "$GITHUB_OUTPUT"
+          rm project.json
+      - uses: cloudflare/wrangler-action@v4
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          command: pages deploy dist --project-name=${{ env.PROJECT }} --branch=main --commit-dirty=true
+          gitHubToken: ${{ secrets.GITHUB_TOKEN }}
+
+  github-pages:
+    needs: build
+    if: needs.build.outputs.target == 'github'
     runs-on: ubuntu-latest
     environment:
       name: github-pages

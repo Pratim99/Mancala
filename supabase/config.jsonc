@@ -244,10 +244,13 @@
     },
 
     // Configure one of the supported captcha providers: `hcaptcha`, `turnstile`.
+    // The hosted project uses Cloudflare Turnstile, turned on in the Supabase dashboard
+    // (Authentication > Attack Protection) with the widget's secret key; see README,
+    // "Cloudflare: setup". Locally it stays off, so tests can sign up without a token.
     // "captcha": {
     //   "enabled": true,
-    //   "provider": "hcaptcha",
-    //   "secret": ""
+    //   "provider": "turnstile",
+    //   "secret": "env(TURNSTILE_SECRET_KEY)"
     // },
 
     "email": {

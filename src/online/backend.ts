@@ -31,10 +31,14 @@ export interface OnlineBackend {
   user(): AuthUser | null;
   /** Calls `listener` whenever the user signs in or out. Returns an unsubscribe function. */
   onAuthChange(listener: (user: AuthUser | null) => void): () => void;
-  /** Creates an account. Resolves to true if the player must confirm their email before signing in. */
-  signUp(email: string, password: string, username: string): Promise<boolean>;
-  /** Signs in with email and password. */
-  signIn(email: string, password: string): Promise<void>;
+  /**
+   * Creates an account. Resolves to true if the player must confirm their
+   * email before signing in. `captchaToken` is the Turnstile token, required
+   * when the project has bot protection turned on.
+   */
+  signUp(email: string, password: string, username: string, captchaToken?: string): Promise<boolean>;
+  /** Signs in with email and password (plus the Turnstile token when bot protection is on). */
+  signIn(email: string, password: string, captchaToken?: string): Promise<void>;
   /** Signs out on this device. */
   signOut(): Promise<void>;
   /** Loads profiles by account id (unknown ids are skipped). */
@@ -57,9 +61,15 @@ export interface OnlineBackend {
   watch(gameId: string, onGame: (game: OnlineGame) => void): () => void;
 }
 
+/** Supabase Auth's error code when the Turnstile token is missing, used or invalid. */
+const CAPTCHA_FAILED = 'captcha_failed';
+
 /** Turns a Supabase auth error into an OnlineError with a friendly message. */
-function authError(err: { message: string } | null): void {
+export function authError(err: { message: string; code?: string } | null): void {
   if (!err) return;
+  if (err.code === CAPTCHA_FAILED) {
+    throw new OnlineError('auth', 'The "are you human?" check failed or expired. Please complete it and try again.');
+  }
   throw new OnlineError('auth', err.message || 'Sign-in failed.');
 }
 
@@ -115,12 +125,13 @@ class SupabaseBackend implements OnlineBackend {
   }
 
   /** Creates an account; the username travels as metadata and the database trigger stores it. */
-  async signUp(email: string, password: string, username: string): Promise<boolean> {
+  async signUp(email: string, password: string, username: string, captchaToken?: string): Promise<boolean> {
     const { data, error } = await this.client.auth.signUp({
       email,
       password,
       options: {
         data: { username },
+        captchaToken,
         emailRedirectTo: typeof location === 'undefined' ? undefined : location.href.split('?')[0],
       },
     });
@@ -128,9 +139,9 @@ class SupabaseBackend implements OnlineBackend {
     return !data.session;
   }
 
-  /** Signs in with a password. */
-  async signIn(email: string, password: string): Promise<void> {
-    const { error } = await this.client.auth.signInWithPassword({ email, password });
+  /** Signs in with a password; Supabase checks the Turnstile token with Cloudflare first. */
+  async signIn(email: string, password: string, captchaToken?: string): Promise<void> {
+    const { error } = await this.client.auth.signInWithPassword({ email, password, options: { captchaToken } });
     authError(error);
   }
 
