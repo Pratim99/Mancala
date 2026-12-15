@@ -1,5 +1,5 @@
 /**
- * Rules tests for the pure Five Wells engine in src/core: setup, placement,
+ * Rules tests for the pure Sown engine in src/core: setup, placement,
  * sowing, the line-must-fit rule, ownership, the wells win, the turn limit
  * and fallback scoring, supply-empty turns, cell naming, and the guarantees
  * of applyMove (throws on illegal moves, never mutates its input).

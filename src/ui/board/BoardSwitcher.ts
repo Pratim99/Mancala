@@ -13,6 +13,7 @@
  * shown board can catch up instantly.
  */
 import type { Cell, GameState, Player, SowMove } from '../../core';
+import { readSaved, writeSaved } from '../storage';
 import { animateEl } from './motion';
 import { BoardView } from './svg/BoardView';
 import type { Board3D } from './three/Board3D';
@@ -25,8 +26,8 @@ import { ViewToolbar } from './ViewToolbar';
 /** Which board is wanted. */
 export type BoardMode = '3d' | 'flat';
 
-/** localStorage key for the preferred board. */
-const MODE_KEY = 'five-wells.board';
+/** Saved-preference name for the preferred board (see ../storage). */
+const MODE_KEY = 'board';
 
 /** True if this browser can create a WebGL2 (or WebGL1) context. */
 export function webglAvailable(): boolean {
@@ -217,18 +218,10 @@ function nextFrames(n: number): Promise<void> {
 
 /** Reads the saved board preference (3D unless the player chose the flat board). */
 function loadMode(): BoardMode {
-  try {
-    return localStorage.getItem(MODE_KEY) === 'flat' ? 'flat' : '3d';
-  } catch {
-    return '3d';
-  }
+  return readSaved(MODE_KEY) === 'flat' ? 'flat' : '3d';
 }
 
 /** Saves the board preference (ignored if storage is unavailable). */
 function saveMode(mode: BoardMode): void {
-  try {
-    localStorage.setItem(MODE_KEY, mode);
-  } catch {
-    /* storage may be disabled; the choice then lasts for this visit only */
-  }
+  writeSaved(MODE_KEY, mode);
 }

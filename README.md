@@ -1,7 +1,9 @@
-# Five Wells — playable web version
+# Sown — playable web version
 
-Five Wells is an original two-player abstract strategy game: no luck, nothing hidden,
-every consequence stays on the board. This repository is a playable browser version
+Sown is an original two-player abstract strategy game: no luck, nothing hidden,
+every consequence stays on the board. The name comes from its core move: every turn you
+**sow** a stack of beads along a line, one per space. (The game was first called *Five
+Wells*, after the five wells you need to win; the rules are unchanged.) This repository is a playable browser version
 written in TypeScript, with a computer opponent and a test suite, used for playtesting
 the rules before the physical board is built.
 
@@ -13,7 +15,7 @@ glossy and cast shadows into the cups, and sowing is animated like a hand droppi
 bead per cup. A lighter **Simple** (flat SVG) board is one click away, and is used
 automatically where 3D isn't available.
 
-**Play it now:** https://pratim99.github.io/Mancala/
+**Play it now:** https://pratim99.github.io/Sown/
 
 ## Quick start
 
@@ -61,7 +63,8 @@ because the computer opponent runs in a module Web Worker.
   sow-only rounds (76 turns in total). Then most squares wins, then most beads on your own
   squares, otherwise a draw.
 
-The full rulebook with diagrams is the separate "Five Wells — Rulebook" document.
+The full rulebook with diagrams is the separate rulebook document (written under the
+game's first name, Five Wells; the rules are the same).
 
 ## How to play in the browser
 
@@ -101,7 +104,7 @@ The full rulebook with diagrams is the separate "Five Wells — Rulebook" docume
 ## Project structure
 
 ```
-five-wells/
+sown/
 ├── index.html              Page shell: board, board toolbar and panel containers
 ├── vite.config.ts          Build: Tailwind plugin, worker format, relative base path
 ├── .env.example            Online settings for local development (copy to .env.local)
@@ -122,6 +125,7 @@ five-wells/
 │   ├── config.jsonc        Local stack settings and the `game` function entry
 │   └── migrations/         Tables, security rules, rating function, live-update trigger
 ├── src/
+│   ├── brand.ts            The game's name, tagline and storage prefix, in one place
 │   ├── main.ts             Entry point: loads CSS, mounts the GameController
 │   ├── core/               The rules engine (no DOM, no AI, pure functions)
 │   │   ├── types.ts        GameState, Move, Player, RuleConfig and the default rules
@@ -147,6 +151,8 @@ five-wells/
 │   │   ├── EndBanner.ts    End-of-game banner
 │   │   ├── notation.ts     Move-log text and status strings
 │   │   ├── settings.ts     Mode, side and level settings
+│   │   ├── storage.ts      Saved preferences in localStorage, carrying over pre-rename keys
+│   │   ├── Wordmark.ts     The gold SVG wordmark at the top of the panel
 │   │   ├── dom.ts          Small typed DOM and SVG helpers
 │   │   ├── online/         The online cards
 │   │   │   ├── OnlineCoordinator.ts  Sign-in, lobby, live game, ordered move sending
@@ -181,6 +187,7 @@ five-wells/
     ├── ai.test.ts          Legal moves, takes wins, blocks threats, never mutates input
     ├── selfplay.test.ts    Full games between levels finish; medium beats easy
     ├── layout3d.test.ts    3D layout math: picking, cup shape, bead placement
+    ├── storage.test.ts     Saved preferences: namespacing, pre-rename migration, broken storage
     ├── online/
     │   ├── service.test.ts     Server rules, HTTP handler and rate limits with in-memory fakes
     │   ├── turnstile.test.ts   The human check: tokens, single use, expiry, script loading
@@ -308,6 +315,14 @@ captured wells pop in the score card, the status line fades to new text, new log
 slide in, the end banner springs in, and the 3D board cross-fades over the flat one.
 Everything respects the system "reduce motion" setting.
 
+**Name and wordmark.** The game's name, tagline and localStorage prefix live in
+`src/brand.ts`, so a rename touches one file. The panel's title is an SVG wordmark
+(`ui/Wordmark.ts`): the name in the serif typeface with a brushed-gold gradient, over a
+trail of gold beads that shrink as they go, like a stack being sown. Saved preferences
+(mode, board style, current online game) are stored under `sown.*` keys by `ui/storage.ts`;
+values a player saved under the old `five-wells.*` keys are moved over the first time they
+are read, so nobody loses their settings after the rename.
+
 ### Performance
 
 - **Lazy 3D:** Three.js is only reached through a dynamic `import()`, so it is a separate
@@ -429,7 +444,7 @@ Supabase Auth adds its own per-IP limits on sign-ups, sign-ins and emails.
    `https://xxxx.supabase.co`) and the database password you chose.
 2. In Supabase, open *Account > Access Tokens* and create a token for GitHub Actions.
 3. In Supabase *Authentication > URL Configuration*, set **Site URL** to the game's address
-   (`https://pratim99.github.io/Mancala/`). Under *Authentication > Sign In / Providers >
+   (`https://pratim99.github.io/Sown/`). Under *Authentication > Sign In / Providers >
    Email*, either turn off **Confirm email** or set up custom SMTP: Supabase's built-in
    email sender only allows a few emails per hour and is meant for testing.
 4. In GitHub, *Settings > Secrets and variables > Actions*, add:

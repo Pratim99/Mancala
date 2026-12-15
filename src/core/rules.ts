@@ -1,5 +1,5 @@
 /**
- * The Five Wells rules engine: creating a game, listing legal moves,
+ * The Sown rules engine: creating a game, listing legal moves,
  * applying moves, ownership, and deciding the winner.
  *
  * Every function here is pure: it never mutates its input state and always
