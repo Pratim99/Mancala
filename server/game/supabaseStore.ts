@@ -12,6 +12,9 @@ import type { GameStore, NewGame } from './service';
 /** Postgres error code for a unique-constraint violation. */
 const UNIQUE_VIOLATION = '23505';
 
+/** Shape of a game id (a UUID). Anything else cannot name a game. */
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 /** Throws a plain Error for an unexpected database failure (reported as server_error). */
 function check(error: { message: string } | null): void {
   if (error) throw new Error(`database: ${error.message}`);
@@ -21,6 +24,8 @@ function check(error: { message: string } | null): void {
 export function supabaseStore(db: SupabaseClient): GameStore {
   /** Loads at most one game matching `column = value`. */
   const getBy = async (column: 'id' | 'code', value: string): Promise<OnlineGame | null> => {
+    // Postgres rejects a malformed uuid with an error; that is simply "no such game".
+    if (column === 'id' && !UUID.test(value)) return null;
     const { data, error } = await db.from('games').select('*').eq(column, value).maybeSingle();
     check(error);
     return data as OnlineGame | null;

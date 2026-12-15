@@ -7,10 +7,11 @@
 import { describe, expect, it } from 'vitest';
 import {
   CELL_COUNT, DIRECTIONS, FIELD_CELLS, RING_CELLS, WELLS,
-  applyMove, cellAt, cellName, cloneState, isLegal, isRing, legalMoves, legalSows, newGame,
+  applyMove, cellAt, cellName, cloneState, isLegal, isRing, legalMoves, legalPlacements, legalSows, newGame,
   ownerOf, parseCell, scoreFallback, squaresOwned, wellsOwned,
   type Direction, type GameState, type SowMove,
 } from '../src/core';
+import { makeRng } from '../src/ai/rng';
 import { beadTotal, makeState } from './helpers';
 
 const N: Direction = [-1, 0];
@@ -216,6 +217,50 @@ describe('supply-empty turns', () => {
     expect(t.toMove).toBe(1);
     expect(t.phase).toBe('place');
     expect(t.turnsPlayed).toBe(2);
+  });
+});
+
+describe('placements that would leave no legal sow', () => {
+  /**
+   * Plays the freeze line from the opening: Dark feeds the ring cell (0,1)
+   * one bead per turn from (0,2) while Light shuffles beads into e1. After
+   * nine turns Dark holds 9 beads on (0,1) and nothing else.
+   */
+  function feedNineBeads(): GameState {
+    let s = newGame();
+    for (let t = 0; t < 9; t++) {
+      s = applyMove(s, { kind: 'place', cell: cellAt(0, 2) });
+      s = applyMove(s, { kind: 'sow', from: cellAt(0, 2), dir: [0, -1] });
+      s = applyMove(s, { kind: 'place', cell: cellAt(9, 5) });
+      s = applyMove(s, { kind: 'sow', from: cellAt(9, 5), dir: [-1, 0] });
+    }
+    return s;
+  }
+
+  it('are refused, so a player cannot freeze the game mid-turn', () => {
+    const s = feedNineBeads();
+    expect(s.beads[cellAt(0, 1)]).toEqual([9, 0]);
+    expect(s.toMove).toBe(0);
+    expect(s.phase).toBe('place');
+    // A 10th bead on (0,1) fits in no direction, and Dark has no other beads,
+    // so after that placement Dark would have no legal move at all.
+    const freeze = { kind: 'place', cell: cellAt(0, 1) } as const;
+    expect(isLegal(s, freeze)).toBe(false);
+    expect(() => applyMove(s, freeze)).toThrow(/Illegal move/);
+    expect(legalPlacements(s)).not.toContain(cellAt(0, 1));
+    expect(legalPlacements(s)).toHaveLength(RING_CELLS.length - 1);
+  });
+
+  it('never leave the mover without a legal move during random play', () => {
+    const rng = makeRng(7);
+    for (let game = 0; game < 40; game++) {
+      let s = newGame();
+      while (!s.result) {
+        const moves = legalMoves(s);
+        expect(moves.length).toBeGreaterThan(0);
+        s = applyMove(s, moves[Math.floor(rng() * moves.length)]);
+      }
+    }
   });
 });
 

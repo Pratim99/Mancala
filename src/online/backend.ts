@@ -57,6 +57,12 @@ export interface OnlineBackend {
   watch(gameId: string, onGame: (game: OnlineGame) => void): () => void;
 }
 
+/**
+ * The columns of `games` a browser may read: every column except the private
+ * invite code (the database refuses `select *` on games from browsers).
+ */
+const GAME_COLUMNS = 'id, status, dark, light, created_by, moves, move_count, to_move, result, rating_delta, created_at, updated_at';
+
 /** Turns a Supabase auth error into an OnlineError with a friendly message. */
 function authError(err: { message: string } | null): void {
   if (!err) return;
@@ -168,18 +174,30 @@ class SupabaseBackend implements OnlineBackend {
   async myOpenGames(limit: number): Promise<OnlineGame[]> {
     if (!this.current) return [];
     const me = this.current.id;
-    const { data, error } = await this.client.from('games').select('*')
+    const { data, error } = await this.client.from('games').select(GAME_COLUMNS)
       .or(`dark.eq.${me},light.eq.${me}`).in('status', ['waiting', 'active'])
       .order('updated_at', { ascending: false }).limit(limit);
     readError(error);
-    return (data ?? []) as OnlineGame[];
+    return Promise.all(((data ?? []) as unknown as OnlineGame[]).map((g) => this.withCode(g)));
   }
 
   /** Reads one game. */
   async getGame(id: string): Promise<OnlineGame | null> {
-    const { data, error } = await this.client.from('games').select('*').eq('id', id).maybeSingle();
+    const { data, error } = await this.client.from('games').select(GAME_COLUMNS).eq('id', id).maybeSingle();
     readError(error);
-    return data as OnlineGame | null;
+    return data ? this.withCode(data as unknown as OnlineGame) : null;
+  }
+
+  /**
+   * Adds the invite code to a game read from the table, which never includes
+   * it. Only a waiting game needs one (its link is shown until someone joins),
+   * and the database only reveals it to a player seated in that game.
+   */
+  private async withCode(game: OnlineGame): Promise<OnlineGame> {
+    if (game.status !== 'waiting' || !this.current) return { ...game, code: '' };
+    const { data, error } = await this.client.rpc('invite_code', { p_game: game.id });
+    readError(error);
+    return { ...game, code: typeof data === 'string' ? data : '' };
   }
 
   /** POSTs a request to the game function with the session token. */
@@ -211,7 +229,8 @@ class SupabaseBackend implements OnlineBackend {
     const channel = this.client.channel(`game:${gameId}`, { config: { private: true } });
     channel
       .on('broadcast', { event: 'game' }, ({ payload }) => {
-        if (!stopped) onGame(payload as OnlineGame);
+        // Live updates leave out the private invite code.
+        if (!stopped) onGame({ ...(payload as OnlineGame), code: '' });
       })
       .subscribe((status) => {
         // Fill any gap missed while (re)connecting by reading the row once.

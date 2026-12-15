@@ -51,7 +51,8 @@ because the computer opponent runs in a module Web Worker.
 - **A turn:** 1) **Place** one bead from your supply on any ring space (skipped once your
   supply is empty). 2) **Sow** (mandatory): pick any space holding your beads, lift *all
   of your* beads from it (the opponent's stay), and drop one per space in a straight line
-  in one of 8 directions. The whole line must fit on the board.
+  in one of 8 directions. The whole line must fit on the board. You may not place a bead
+  where it would leave you no legal sow (only a 10th bead of yours on one ring space can).
 - **Ownership:** a field square belongs to whoever has more beads on it. A tied square
   belongs to nobody, except a tied **well**, which belongs to whoever last sowed onto it.
 - **Win:** own **5 of the 8 wells** at the end of your own turn.
