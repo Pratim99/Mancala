@@ -1,7 +1,7 @@
 /**
- * Turn-level game-tree search for the Five Wells computer opponent.
+ * Turn-level game-tree search for the Sown computer opponent.
  *
- * A Five Wells turn is two half-moves (place a bead on the ring, then sow), but
+ * A Sown turn is two half-moves (place a bead on the ring, then sow), but
  * the two halves only make sense together, so the AI plans a WHOLE TURN as one
  * unit: in the place phase it enumerates every (placement, sow) pair (~36 x
  * tens of sows), in the sow phase only sows.

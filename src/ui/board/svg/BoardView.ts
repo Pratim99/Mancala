@@ -1,5 +1,5 @@
 /**
- * SVG rendering of the Five Wells board (the "Simple board" and the board
+ * SVG rendering of the Sown board (the "Simple board" and the board
  * shown while the 3D board loads). Draws the static walnut board,
  * royal-blue felt ring with gold embroidery, carved cups and felt-lined wells
  * once, then redraws the dynamic layers (ownership tints, beads, highlights,
@@ -11,6 +11,7 @@ import {
   cellAt, cellName, cloneState, isRing, isWell, ownerOf, sowPath,
   type Cell, type GameState, type Player, type SowMove,
 } from '../../../core';
+import { GAME_NAME } from '../../../brand';
 import { clearChildren, sleep, svgEl } from '../../dom';
 import {
   BEAD_R, CELL, CUP_R, MAX_DRAWN_BEADS, ORIGIN, RING_SPOT_R, VIEW,
@@ -62,7 +63,7 @@ export class BoardView implements BoardRenderer {
       viewBox: `0 0 ${VIEW} ${VIEW}`,
       class: 'board-svg board-dynamic',
       role: 'img',
-      'aria-label': 'Five Wells board',
+      'aria-label': `${GAME_NAME} board`,
     });
     this.ownershipLayer = svgEl('g', { class: 'layer-ownership' }, this.svg);
     this.lastMoveLayer = svgEl('g', { class: 'layer-last', 'pointer-events': 'none' }, this.svg);

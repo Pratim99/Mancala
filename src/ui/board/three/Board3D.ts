@@ -22,6 +22,7 @@ import {
 } from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { cloneState, sowPath, type Cell, type GameState, type Player, type SowMove } from '../../../core';
+import { GAME_NAME } from '../../../brand';
 import { EASE, tween } from '../motion';
 import {
   EMPTY_OVERLAY, type BoardHandlers, type BoardRenderer, type OverlaySpec, type StaleCheck,
@@ -81,7 +82,7 @@ export class Board3D implements BoardRenderer {
     const canvas = this.renderer.domElement;
     canvas.className = 'board-canvas';
     canvas.setAttribute('role', 'img');
-    canvas.setAttribute('aria-label', 'Five Wells board in 3D. Switch to the simple board for a flat, screen-reader friendly view.');
+    canvas.setAttribute('aria-label', `${GAME_NAME} board in 3D. Switch to the simple board for a flat, screen-reader friendly view.`);
     canvas.addEventListener('webglcontextlost', (e) => {
       e.preventDefault();
       opts.onContextLost?.();

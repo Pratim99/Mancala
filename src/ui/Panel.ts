@@ -13,7 +13,9 @@ import {
   PLAYER_NAMES, squaresOwned, wellsOwned, type GameState, type Player,
 } from '../core';
 import type { AiLevel } from '../ai/client';
+import { GAME_TAGLINE } from '../brand';
 import { animateEl } from './board/motion';
+import { createWordmark } from './Wordmark';
 import { clearChildren, htmlEl } from './dom';
 import { stepText, turnCounter } from './notation';
 import type { OnlineSeat } from './online/OnlineCoordinator';
@@ -101,10 +103,8 @@ export class Panel {
     clearChildren(root);
     root.append(
       htmlEl('header', { class: 'pt-1 text-center' }, [
-        htmlEl('h1', {
-          class: 'bg-gradient-to-b from-gold-hi via-gold to-gold-lo bg-clip-text font-serif text-4xl tracking-[0.08em] text-transparent [font-variant:small-caps]',
-        }, ['Five Wells']),
-        htmlEl('p', { class: 'mt-0.5 font-serif text-[0.95rem] italic tracking-wide text-ink-dim' }, ['❧ Sow the line, hold the wells ❧']),
+        htmlEl('h1', { class: 'm-0' }, [createWordmark()]),
+        htmlEl('p', { class: 'mt-0.5 font-serif text-[0.95rem] italic tracking-wide text-ink-dim' }, [`❧ ${GAME_TAGLINE} ❧`]),
       ]),
     );
 

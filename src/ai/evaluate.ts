@@ -1,5 +1,5 @@
 /**
- * Static evaluation of a Five Wells position for the AI.
+ * Static evaluation of a Sown position for the AI.
  *
  * Adapted from the heuristics of the reference C engine used in simulation
  * testing (engine.c, SCOREMODE 3 with single-cell well zones):
