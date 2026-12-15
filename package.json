@@ -10,7 +10,7 @@
     "test": "vitest run",
     "typecheck": "tsc -p .",
     "build:functions": "node scripts/build-functions.mjs",
-    "test:e2e": "node tests/e2e/online.e2e.mjs"
+    "test:e2e": "node tests/e2e/online.e2e.mjs && node tests/e2e/passwordReset.e2e.mjs"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.5",

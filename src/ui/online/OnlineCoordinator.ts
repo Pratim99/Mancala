@@ -11,13 +11,19 @@
  * - the OnlineBoard (the GameController, which draws and animates the game).
  *
  * When a Turnstile site key is configured it also runs the "are you human?"
- * check on the sign-in form and sends its token with each sign-in attempt.
+ * check on the sign-in and password reset forms and sends its token with
+ * each attempt.
+ *
+ * Password reset: "Forgot your password?" emails a link; the link opens this
+ * page signed in for recovery, and the player must choose a new password
+ * before anything else.
  *
  * The server is the source of truth. A local move is shown at once and sent
  * in the background; if the server refuses it, the game is reloaded from the
  * server's copy.
  */
 import { PLAYER_NAMES, type Move, type Player } from '../../core';
+import { withoutAuthParams } from '../../online/authRedirect';
 import { OnlineError, createSupabaseBackend, type AuthUser, type OnlineBackend } from '../../online/backend';
 import type { OnlineConfig } from '../../online/config';
 import { roleOf, type GameMode, type OnlineMatch } from '../../online/match';
@@ -148,13 +154,19 @@ export class OnlineCoordinator implements OnlineActions {
     this.dropCaptcha();
     // A search belongs to the account that started it.
     this.matchmaker?.abandon();
+    this.showLinkError();
     if (!user) {
       this.closeGame();
       this.board.clearOnlineGame();
       this.board.showAccount(null);
-      const hint = this.pendingInvite ? 'Sign in or create an account to join the game you were invited to.' : null;
-      const slot = this.view.showSignedOut(hint, Boolean(this.config.turnstileSiteKey));
-      if (slot) void this.mountCaptcha(slot);
+      this.showSignInForm();
+      return;
+    }
+    if (this.backend!.inPasswordRecovery()) {
+      // The reset link signed the player in; a new password comes first.
+      this.closeGame();
+      this.board.clearOnlineGame();
+      this.view.showSetPassword(user.email);
       return;
     }
     void this.refreshAccount();
@@ -203,6 +215,49 @@ export class OnlineCoordinator implements OnlineActions {
     this.matchmaker?.abandon();
     this.closeGame();
     saveCurrentGame(null);
+    this.backend!.signOut().catch((err) => this.fail(err));
+  }
+
+  /** Switches the signed-out card to the "forgot your password?" form. */
+  openForgotPassword(email: string): void {
+    this.dropCaptcha();
+    this.view.setMessage(null);
+    const slot = this.view.showForgotPassword(email, Boolean(this.config.turnstileSiteKey));
+    if (slot) void this.mountCaptcha(slot, 'reset');
+  }
+
+  /** Switches the signed-out card back to the sign-in form. */
+  openSignIn(): void {
+    this.dropCaptcha();
+    this.view.setMessage(null);
+    this.showSignInForm();
+  }
+
+  /**
+   * Emails a reset link. The reply is the same whether or not the address
+   * has an account, so the form cannot be used to find out who plays here.
+   */
+  requestPasswordReset(email: string): void {
+    const token = this.captchaToken();
+    if (token === null) return;
+    this.view.setMessage('Sending…');
+    this.backend!.requestPasswordReset(email, token).then(() => {
+      this.view.setMessage(`If an account uses ${email}, a reset link is on its way. It can take a minute; check your spam folder too.`);
+    }, (err) => this.fail(err));
+  }
+
+  /** Saves the new password, then carries on to the lobby, signed in. */
+  setNewPassword(password: string): void {
+    this.view.setMessage('Saving…');
+    this.backend!.updatePassword(password).then(() => {
+      this.view.setMessage('Your password has been changed.');
+      void this.enter(this.backend!.user());
+    }, (err) => this.fail(err));
+  }
+
+  /** Abandons the reset: signs out the session the link opened (the old password still works). */
+  cancelPasswordReset(): void {
+    this.view.setMessage(null);
     this.backend!.signOut().catch((err) => this.fail(err));
   }
 
@@ -538,8 +593,30 @@ export class OnlineCoordinator implements OnlineActions {
 
   // ---------------------------------------------------------------- human check
 
-  /** Loads Turnstile and draws the check into the sign-in form's `slot`. */
-  private async mountCaptcha(slot: HTMLElement): Promise<void> {
+  /** Shows the sign-in form (with the human check when configured). */
+  private showSignInForm(): void {
+    const hint = this.pendingInvite ? 'Sign in or create an account to join the game you were invited to.' : null;
+    const slot = this.view.showSignedOut(hint, Boolean(this.config.turnstileSiteKey));
+    if (slot) void this.mountCaptcha(slot, 'auth');
+  }
+
+  /**
+   * If the page was opened from an email link that failed (expired or
+   * already used), says so, and tidies the error out of the address bar.
+   */
+  private showLinkError(): void {
+    const message = this.backend?.takeLinkError();
+    if (!message) return;
+    history.replaceState(null, '', withoutAuthParams(location.href));
+    this.view.setMessage(message, 'error');
+  }
+
+  /**
+   * Loads Turnstile and draws the check into a form's `slot`. `action` labels
+   * the check in Cloudflare's analytics ('auth' for sign-in, 'reset' for
+   * password reset emails).
+   */
+  private async mountCaptcha(slot: HTMLElement, action: 'auth' | 'reset'): Promise<void> {
     const siteKey = this.config.turnstileSiteKey;
     if (!siteKey) return;
     try {
@@ -547,7 +624,7 @@ export class OnlineCoordinator implements OnlineActions {
       // The form may have been replaced while the script loaded.
       if (!slot.isConnected) return;
       this.dropCaptcha();
-      this.captcha = new Captcha(api, slot, siteKey, 'auth', (status) => this.view.setCaptchaStatus(status));
+      this.captcha = new Captcha(api, slot, siteKey, action, (status) => this.view.setCaptchaStatus(status));
     } catch {
       this.view.setCaptchaStatus('error');
     }

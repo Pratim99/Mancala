@@ -1,7 +1,7 @@
 # Runs on every pull request (and on demand): the full test suite, then the
-# online tests against a real local Supabase stack (database, auth, realtime
-# and the game server function), then the browser end-to-end tests (online
-# play, and matchmaking).
+# online tests against a real local Supabase stack (database, auth, its email
+# inbox, realtime and the game server function), then the browser end-to-end
+# tests (a ranked match between two browsers, a password reset, and matchmaking).
 # SUPABASE_TEST_REQUIRED makes the integration test fail, not skip, if the
 # stack's settings are missing.
 name: Tests
@@ -46,6 +46,8 @@ jobs:
             echo "SUPABASE_TEST_URL=$API_URL"
             echo "SUPABASE_TEST_ANON_KEY=$KEY"
             echo "SUPABASE_TEST_SERVICE_KEY=${SECRET_KEY:-$SERVICE_ROLE_KEY}"
+            echo "SUPABASE_TEST_MAILPIT_URL=${MAILPIT_URL:-$INBUCKET_URL}"
+            echo "E2E_MAILPIT_URL=${MAILPIT_URL:-$INBUCKET_URL}"
             echo "VITE_SUPABASE_URL=$API_URL"
             echo "VITE_SUPABASE_ANON_KEY=$KEY"
           } >> "$GITHUB_ENV"
