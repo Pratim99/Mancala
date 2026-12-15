@@ -18,6 +18,16 @@ export interface OnlineActions {
   signIn(email: string, password: string): void;
   signUp(email: string, password: string, username: string): void;
   signOut(): void;
+  /** Opens the "forgot your password?" screen, with `email` filled in if the player typed one. */
+  openForgotPassword(email: string): void;
+  /** Leaves the "forgot your password?" screen for the sign-in form. */
+  openSignIn(): void;
+  /** Emails a password reset link to `email`. */
+  requestPasswordReset(email: string): void;
+  /** Saves the new password chosen after following a reset link. */
+  setNewPassword(password: string): void;
+  /** Abandons a password reset: signs out the session the reset link opened. */
+  cancelPasswordReset(): void;
   /** Starts a casual game or a ranked match, playing `side` in the first game. */
   createGame(side: Player, mode: GameMode): void;
   joinGame(code: string): void;
@@ -92,6 +102,10 @@ const LABEL = 'flex flex-col gap-1 text-xs uppercase tracking-wider text-ink-fai
 const INPUT = 'rounded-md border border-gold/40 bg-walnut-900 px-2 py-1.5 text-sm normal-case tracking-normal text-ink '
   + 'placeholder:text-ink-faint focus-visible:outline-2 focus-visible:outline-gold-hi';
 const HEADING = 'mb-2 font-serif text-base tracking-[0.08em] text-gold [font-variant:small-caps]';
+const LINK = 'text-sm text-gold underline-offset-2 hover:underline';
+
+/** Shortest password the forms accept (Supabase checks its own minimum too). */
+export const MIN_PASSWORD_LENGTH = 8;
 
 /** Renders the online and leaderboard cards. */
 export class OnlineView {
@@ -134,14 +148,18 @@ export class OnlineView {
   showSignedOut(hint: string | null, captcha = false): HTMLElement | null {
     let signUp = false;
     const email = htmlEl('input', { type: 'email', name: 'email', autocomplete: 'email', required: '', class: INPUT });
-    const password = htmlEl('input', { type: 'password', name: 'password', autocomplete: 'current-password', required: '', minlength: 8, class: INPUT });
+    const password = htmlEl('input', {
+      type: 'password', name: 'password', autocomplete: 'current-password', required: '', minlength: MIN_PASSWORD_LENGTH, class: INPUT,
+    });
     const username = htmlEl('input', {
       type: 'text', name: 'username', autocomplete: 'username', minlength: 3, maxlength: 20,
       pattern: USERNAME_PATTERN.source.slice(1, -1), placeholder: 'letters, digits, _', class: INPUT,
     });
     const userRow = htmlEl('label', { class: LABEL, hidden: '' }, ['Username', username]);
     const submit = htmlEl('button', { type: 'submit', class: 'btn btn-gold' }, ['Sign in']);
-    const toggle = htmlEl('button', { type: 'button', class: 'text-sm text-gold underline-offset-2 hover:underline' });
+    const toggle = htmlEl('button', { type: 'button', class: LINK });
+    const forgot = htmlEl('button', { type: 'button', class: LINK }, ['Forgot your password?']);
+    forgot.addEventListener('click', () => this.actions.openForgotPassword(email.value.trim()));
 
     /** Switches the form between "sign in" and "create account". */
     const setMode = (up: boolean): void => {
@@ -151,6 +169,7 @@ export class OnlineView {
       password.autocomplete = up ? 'new-password' : 'current-password';
       submit.textContent = up ? 'Create account' : 'Sign in';
       toggle.textContent = up ? 'I already have an account' : 'New here? Create an account';
+      forgot.hidden = up;
     };
     setMode(false);
     toggle.addEventListener('click', () => setMode(!signUp));
@@ -163,7 +182,7 @@ export class OnlineView {
       userRow,
       ...(slot ? [slot, note] : []),
       submit,
-      toggle,
+      htmlEl('div', { class: 'flex flex-wrap justify-between gap-x-4 gap-y-1' }, [toggle, forgot]),
     ]);
     form.addEventListener('submit', (e) => {
       e.preventDefault();
@@ -176,6 +195,68 @@ export class OnlineView {
     this.captchaNote = note;
     if (captcha) this.setCaptchaStatus('pending');
     return slot;
+  }
+
+  /**
+   * Shows the "forgot your password?" form: an email field and a button that
+   * emails a reset link. With `captcha`, it gets a slot for the human check
+   * (returned for the caller to fill), like the sign-in form.
+   */
+  showForgotPassword(emailValue: string, captcha = false): HTMLElement | null {
+    const email = htmlEl('input', { type: 'email', name: 'email', autocomplete: 'email', required: '', class: INPUT, value: emailValue });
+    const submit = htmlEl('button', { type: 'submit', class: 'btn btn-gold' }, ['Email me a reset link']);
+    const back = htmlEl('button', { type: 'button', class: `${LINK} self-start` }, ['Back to sign in']);
+    back.addEventListener('click', () => this.actions.openSignIn());
+    const slot = captcha ? htmlEl('div', { class: 'min-h-[65px]' }) : null;
+    const note = htmlEl('p', { class: 'text-xs text-ink-dim', hidden: '' });
+    const form = htmlEl('form', { class: 'flex flex-col gap-2.5' }, [
+      htmlEl('label', { class: LABEL }, ['Email', email]),
+      ...(slot ? [slot, note] : []),
+      submit,
+      back,
+    ]);
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      this.actions.requestPasswordReset(email.value.trim());
+    });
+    const intro = 'Enter the email you signed up with and we will send you a link to choose a new password.';
+    this.setBody([htmlEl('p', { class: 'text-sm text-ink-dim' }, [intro]), form]);
+    this.authSubmit = submit;
+    this.captchaNote = note;
+    if (captcha) this.setCaptchaStatus('pending');
+    return slot;
+  }
+
+  /**
+   * Shows the "choose a new password" form, after the player followed a
+   * reset link. Both fields must match before anything is sent.
+   */
+  showSetPassword(email: string | null): void {
+    /** Makes one new-password field. */
+    const field = (name: string): HTMLInputElement => htmlEl('input', {
+      type: 'password', name, autocomplete: 'new-password', required: '', minlength: MIN_PASSWORD_LENGTH, class: INPUT,
+    });
+    const password = field('new-password');
+    const confirm = field('confirm-password');
+    const submit = htmlEl('button', { type: 'submit', class: 'btn btn-gold' }, ['Save new password']);
+    const cancel = htmlEl('button', { type: 'button', class: `${LINK} self-start` }, ['Cancel and sign out']);
+    cancel.addEventListener('click', () => this.actions.cancelPasswordReset());
+    const form = htmlEl('form', { class: 'flex flex-col gap-2.5' }, [
+      htmlEl('label', { class: LABEL }, ['New password', password]),
+      htmlEl('label', { class: LABEL }, ['Repeat new password', confirm]),
+      submit,
+      cancel,
+    ]);
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      if (password.value !== confirm.value) {
+        this.setMessage('The two passwords do not match.', 'error');
+        return;
+      }
+      this.actions.setNewPassword(password.value);
+    });
+    const who = email ? ` for ${email}` : '';
+    this.setBody([htmlEl('p', { class: 'text-sm text-ink-dim' }, [`Choose a new password${who}.`]), form]);
   }
 
   /** Shows the human check's state and allows submitting only while it holds a fresh token. */

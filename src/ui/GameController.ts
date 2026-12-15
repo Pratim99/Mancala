@@ -12,6 +12,7 @@ import {
   DIRECTIONS, RING_CELLS, applyMove, isLegal, isRing, legalMoves, legalSows, newGame, opponent, sowPath,
   type Cell, type GameState, type Move, type SowMove,
 } from '../core';
+import { readAuthRedirect } from '../online/authRedirect';
 import { ONLINE_CONFIG, savedAccountName } from '../online/config';
 import { sameMove } from '../online/protocol';
 import { requestAiMove } from '../ai/client';
@@ -105,9 +106,11 @@ export class GameController implements OnlineBoard {
     }, ONLINE_CONFIG !== null);
     this.panel.setAccount(savedAccountName());
     window.addEventListener('keydown', (e) => this.onKey(e));
-    // An invite link (?game=CODE) opens online play straight away.
+    // An invite link (?game=CODE) or a link from an account email (password
+    // reset, confirm your email) opens online play straight away.
     const invite = new URLSearchParams(location.search).get('game');
-    if (ONLINE_CONFIG && invite && this.settings.mode !== 'online') {
+    const fromEmail = readAuthRedirect(location.href) !== null;
+    if (ONLINE_CONFIG && (invite || fromEmail) && this.settings.mode !== 'online') {
       this.settings = { ...this.settings, mode: 'online' };
       saveSettings(this.settings);
     }
