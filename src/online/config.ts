@@ -32,3 +32,20 @@ function readConfig(): OnlineConfig | null {
 
 /** The online config for this build, or null when online play is turned off. */
 export const ONLINE_CONFIG: OnlineConfig | null = readConfig();
+
+/**
+ * The username of a session saved on this device, read straight from
+ * supabase-js's storage entry ("sb-<project>-auth-token") so the page can say
+ * who is signed in without loading supabase-js. Returns null if there is none.
+ */
+export function savedAccountName(config: OnlineConfig | null = ONLINE_CONFIG): string | null {
+  if (!config) return null;
+  try {
+    const project = new URL(config.url).hostname.split('.')[0];
+    const raw = localStorage.getItem(`sb-${project}-auth-token`);
+    const name = raw ? (JSON.parse(raw) as { user?: { user_metadata?: { username?: unknown } } }).user?.user_metadata?.username : null;
+    return typeof name === 'string' && name ? name : null;
+  } catch {
+    return null;
+  }
+}

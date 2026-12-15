@@ -12,7 +12,7 @@ import {
   DIRECTIONS, RING_CELLS, applyMove, isLegal, isRing, legalMoves, legalSows, newGame, opponent, sowPath,
   type Cell, type GameState, type Move, type SowMove,
 } from '../core';
-import { ONLINE_CONFIG } from '../online/config';
+import { ONLINE_CONFIG, savedAccountName } from '../online/config';
 import { sameMove } from '../online/protocol';
 import { requestAiMove } from '../ai/client';
 import { BoardSwitcher } from './board/BoardSwitcher';
@@ -101,7 +101,9 @@ export class GameController implements OnlineBoard {
       onNewGame: () => this.newGame(),
       onUndo: () => this.undo(),
       onSettingsChange: (s) => this.changeSettings(s),
+      onAccount: () => this.openAccount(),
     }, ONLINE_CONFIG !== null);
+    this.panel.setAccount(savedAccountName());
     window.addEventListener('keydown', (e) => this.onKey(e));
     // An invite link (?game=CODE) opens online play straight away.
     const invite = new URLSearchParams(location.search).get('game');
@@ -464,6 +466,17 @@ export class GameController implements OnlineBoard {
     this.online = null;
     this.resetBoard();
     this.renderAll();
+  }
+
+  /** Updates the header's account button (OnlineBoard). */
+  showAccount(name: string | null, rating?: number): void {
+    this.panel.setAccount(name, rating);
+  }
+
+  /** The header's account button: switches to Online and brings the sign-in / lobby card into view. */
+  private openAccount(): void {
+    if (this.settings.mode !== 'online') this.changeSettings({ ...this.settings, mode: 'online' });
+    this.panel.onlineHost.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 
   /** Shows the end banner, e.g. for a resignation, which the rules engine does not know about. */
