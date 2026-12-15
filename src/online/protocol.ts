@@ -9,11 +9,12 @@
 import {
   DIRECTIONS, applyMove, newGame, type GameResult, type GameState, type Move, type Player, type WinReason,
 } from '../core';
+import type { GameMode } from './match';
 
 /** Lifecycle of an online game. */
 export type GameStatus = 'waiting' | 'active' | 'finished' | 'aborted';
 
-/** How an online game ended: any rules-engine reason, a resignation, or a player's turn clock running out. */
+/** How an online game ended: any rules-engine reason, a resignation, or a player's clock running out. */
 export type OnlineWinReason = WinReason | 'resign' | 'timeout';
 
 /** Result of a finished online game. `winner` is null only for a draw. */
@@ -42,10 +43,29 @@ export interface OnlineGame {
   moves: Move[];
   move_count: number;
   to_move: Player;
-  /** When the current player's turn began (ISO time); their turn clock runs from here. */
+  /** When the current player's turn began (ISO time); their clock runs from here. */
   turn_started_at: string;
+  /** Casual (one unrated game) or ranked (one game of a best-of-5 match). */
+  mode: GameMode;
+  /**
+   * Each player's remaining thinking time, [dark, light] in milliseconds, as
+   * of turn_started_at (the player to move has been using theirs up since
+   * then). See turnClock.ts.
+   */
+  clock_ms: [number, number];
+  /** Time added to a player's clock after each of their turns, in milliseconds. */
+  increment_ms: number;
+  /** Ranked games only: the match this game belongs to, and its number in it (1 to 5). */
+  match_id: string | null;
+  match_game: number | null;
+  /** Ranked games only: the match's next game, set when this one ends and the match goes on. */
+  next_game: string | null;
   result: OnlineResult | null;
-  /** Rating change applied at the end, as [dark, light]. */
+  /**
+   * Rating change applied at the end, as [dark, light]. Only games from
+   * before ranked matches carry one: casual games are unrated, and a ranked
+   * match is rated as a whole (see OnlineMatch.rating_delta).
+   */
   rating_delta: [number, number] | null;
   created_at: string;
   updated_at: string;
@@ -64,12 +84,14 @@ export interface Profile {
 
 /** A request to the game function. Every request needs a signed-in user. */
 export type GameRequest =
-  | { action: 'create'; side: Player }
+  /** Starts a casual game or a ranked match (default casual), seating the creator as `side` in game 1. */
+  | { action: 'create'; side: Player; mode?: GameMode }
   | { action: 'join'; code: string }
   | { action: 'move'; gameId: string; seq: number; move: Move }
-  | { action: 'resign'; gameId: string }
+  /** Resigns the game; in a ranked match, `match: true` concedes the whole match. */
+  | { action: 'resign'; gameId: string; match?: boolean }
   | { action: 'cancel'; gameId: string }
-  /** Ends the game as a loss for the player to move if their turn clock has run out. */
+  /** Ends the game as a loss for the player to move if their clock has run out. */
   | { action: 'timeout'; gameId: string };
 
 /** Machine-readable error codes the game function can return. */

@@ -1,7 +1,8 @@
 /**
  * Runs online play in the browser: signs the player in, opens the lobby,
- * creates and joins games, follows the current game live, and sends the
- * local player's moves to the server in order.
+ * creates and joins games (casual or ranked), follows the current game live
+ * (and, in a ranked match, its score and next game), runs both players'
+ * clocks, and sends the local player's moves to the server in order.
  *
  * It sits between three parts:
  * - the OnlineBackend (network: accounts, game server, live updates),
@@ -18,11 +19,12 @@
 import { PLAYER_NAMES, type Move, type Player } from '../../core';
 import { OnlineError, createSupabaseBackend, type AuthUser, type OnlineBackend } from '../../online/backend';
 import type { OnlineConfig } from '../../online/config';
+import { roleOf, type GameMode, type OnlineMatch } from '../../online/match';
 import { isNewer, normalizeCode, sideOf, type GameRequest, type OnlineGame, type Profile } from '../../online/protocol';
 import { Captcha, loadTurnstile } from '../../online/turnstile';
 import { readSaved, writeSaved } from '../storage';
-import { OnlineView, describeEnd, type OnlineActions } from './OnlineView';
-import { turnTimeLeft, turnTimedOut } from '../../online/turnClock';
+import { OnlineView, describeEnd, type MatchModel, type OnlineActions } from './OnlineView';
+import { timeLeft, turnTimedOut } from '../../online/turnClock';
 
 /** The local player's place in the online game on the board. */
 export interface OnlineSeat {
@@ -69,7 +71,9 @@ export class OnlineCoordinator implements OnlineActions {
 
   /** The game on the board, as last confirmed by the server. */
   private game: OnlineGame | null = null;
-  /** Ticks once a second while a game is on screen, to run the turn clock. */
+  /** The ranked match of the game on the board (null for a casual game or until loaded). */
+  private match: OnlineMatch | null = null;
+  /** Ticks once a second while a game is on screen, to run the clocks. */
   private clockTimer: ReturnType<typeof setInterval> | null = null;
   /** When we last asked the server to end the game on time (ms), so we ask at most every few seconds. */
   private lastTimeoutClaim = 0;
@@ -186,9 +190,10 @@ export class OnlineCoordinator implements OnlineActions {
     this.backend!.signOut().catch((err) => this.fail(err));
   }
 
-  /** Creates a game as `side` and shows its invite link. */
-  createGame(side: Player): void {
-    void this.request({ action: 'create', side }, 'Creating a game…').then((g) => g && this.openGame(g));
+  /** Creates a casual game or a ranked match, playing `side` first, and shows its invite link. */
+  createGame(side: Player, mode: GameMode): void {
+    const busy = mode === 'ranked' ? 'Creating a ranked match…' : 'Creating a game…';
+    void this.request({ action: 'create', side, mode }, busy).then((g) => g && this.openGame(g));
   }
 
   /** Joins a game by invite code (or rejoins one you are already in). */
@@ -221,10 +226,17 @@ export class OnlineCoordinator implements OnlineActions {
     });
   }
 
-  /** Resigns the game on screen. */
-  resign(): void {
+  /** Resigns the game on screen; `wholeMatch` concedes its ranked match too. */
+  resign(wholeMatch: boolean): void {
     if (!this.game) return;
-    void this.request({ action: 'resign', gameId: this.game.id }, 'Resigning…').then((g) => g && this.applyGame(g));
+    const req: GameRequest = wholeMatch ? { action: 'resign', gameId: this.game.id, match: true } : { action: 'resign', gameId: this.game.id };
+    void this.request(req, wholeMatch ? 'Conceding the match…' : 'Resigning…').then((g) => g && this.applyGame(g));
+  }
+
+  /** Opens the next game of the ranked match on screen, once the server has created it. */
+  openNextGame(): void {
+    const next = this.game?.next_game;
+    if (next) this.resumeGame(next);
   }
 
   /** Leaves the game screen (the game itself continues) and shows the lobby. */
@@ -261,11 +273,17 @@ export class OnlineCoordinator implements OnlineActions {
 
   // ---------------------------------------------------------------- game state
 
-  /** Puts `game` on the board and follows it live. */
+  /**
+   * Puts `game` on the board and follows it live. An earlier, finished game
+   * of a ranked match that has moved on (e.g. opened from an old invite link)
+   * is skipped in favour of the match's current game.
+   */
   private async openGame(game: OnlineGame): Promise<void> {
     if (!this.active) return;
+    game = await this.currentGameOf(game);
     this.closeGame();
     this.game = null;
+    this.match = null;
     saveCurrentGame(game.id);
     this.view.setMessage(null);
     this.applyGame(game, true);
@@ -280,10 +298,33 @@ export class OnlineCoordinator implements OnlineActions {
     if (this.clockTimer !== null) clearInterval(this.clockTimer);
     this.clockTimer = null;
     this.game = null;
+    this.match = null;
+  }
+
+  /** The current game of `game`'s ranked match if `game` is an earlier one that has ended, else `game` itself. */
+  private async currentGameOf(game: OnlineGame): Promise<OnlineGame> {
+    if (game.status !== 'finished' || !game.next_game || !game.match_id || !this.backend) return game;
+    const match = await this.backend.getMatch(game.match_id).catch(() => null);
+    if (!match?.current_game || match.current_game === game.id) return game;
+    return (await this.backend.getGame(match.current_game).catch(() => null)) ?? game;
   }
 
   /**
-   * Updates the turn clock in the card and, once the player to move has run
+   * Loads the ranked match of the game on screen and redraws the card. Called
+   * when a ranked game opens and again when it ends, since ending a game is
+   * what changes the match (in the same database transaction).
+   */
+  private async refreshMatch(game: OnlineGame): Promise<void> {
+    if (!game.match_id || !this.backend) return;
+    const match = await this.backend.getMatch(game.match_id).catch(() => null);
+    if (!match || this.game?.match_id !== match.id) return;
+    this.match = match;
+    await this.loadProfiles([match.player_a, match.player_b]);
+    this.renderGame();
+  }
+
+  /**
+   * Updates both clocks in the card and, once the player to move has run
    * out of time (plus the server's grace period), asks the server to end the
    * game on time. Both players' browsers ask, so the game ends even if one of
    * them has left; the server checks the clock itself and refuses early asks.
@@ -296,7 +337,11 @@ export class OnlineCoordinator implements OnlineActions {
       return;
     }
     const now = Date.now();
-    this.view.showClock({ toMove: game.to_move, yours: game.to_move === this.side(), msLeft: turnTimeLeft(game, now) });
+    this.view.showClock({
+      msLeft: [timeLeft(game, 0, now), timeLeft(game, 1, now)],
+      toMove: game.to_move,
+      yours: game.to_move === this.side(),
+    });
     if (this.side() === null || !turnTimedOut(game, now) || now - this.lastTimeoutClaim < 5000) return;
     this.lastTimeoutClaim = now;
     // Quiet on failure: the server may see a slightly different clock, and we try again shortly.
@@ -316,6 +361,8 @@ export class OnlineCoordinator implements OnlineActions {
     if (!next.code && prev?.code) next = { ...next, code: prev.code };
     this.game = next;
     const justEnded = prev?.status === 'active' && next.status === 'finished';
+    // A ranked game's match changes when a game of it ends; load it then, and when the game first opens.
+    if (next.match_id && (justEnded || !this.match)) void this.refreshMatch(next);
 
     void this.loadProfiles([next.dark, next.light]).then((changed) => {
       if (!changed || this.game?.id !== next.id) return;
@@ -374,7 +421,15 @@ export class OnlineCoordinator implements OnlineActions {
   private renderGame(): void {
     const game = this.game;
     if (!game || !this.active) return;
-    this.view.showGame({ game, side: this.side(), players: this.players(), inviteUrl: inviteUrl(game.code) });
+    this.view.showGame({ game, side: this.side(), players: this.players(), inviteUrl: inviteUrl(game.code), match: this.matchModel() });
+  }
+
+  /** The match shown with the current game: its row, the players' names by role, and the local player's role. */
+  private matchModel(): MatchModel | null {
+    const match = this.match;
+    if (!match || match.id !== this.game?.match_id) return null;
+    const name = (id: string | null) => (id ? this.profiles.get(id)?.username ?? null : null);
+    return { match, names: [name(match.player_a), name(match.player_b)], role: roleOf(match, this.backend?.user()?.id) };
   }
 
   /** Shows the lobby with fresh profile and open-games data. */

@@ -4,10 +4,10 @@
  * service and its result into a JSON Response. Runtime-neutral (standard
  * Request/Response only), so it runs in Deno on Supabase and in Vitest.
  */
-import { claimTimeout } from './timeout';
 import { parseMove, type GameErrorCode, type GameRequest, type GameResponse } from '../../src/online/protocol';
 import { RATE_LIMITS, checkRateLimits, type RateBucket, type RateLimiter } from './rateLimit';
-import { ServiceError, cancelGame, createGame, joinGame, playMove, resign, type GameStore } from './service';
+import { ServiceError, cancelGame, createGame, joinGame, playMove, resign, secureRandom, type GameStore } from './service';
+import { claimTimeout } from './timeout';
 
 /** What the handler needs from its environment. */
 export interface HandlerDeps {
@@ -76,8 +76,11 @@ export function parseRequest(body: unknown): GameRequest | null {
   if (typeof body !== 'object' || body === null) return null;
   const b = body as Record<string, unknown>;
   switch (b.action) {
-    case 'create':
-      return b.side === 0 || b.side === 1 ? { action: 'create', side: b.side } : null;
+    case 'create': {
+      if (b.side !== 0 && b.side !== 1) return null;
+      if (b.mode === undefined) return { action: 'create', side: b.side };
+      return b.mode === 'casual' || b.mode === 'ranked' ? { action: 'create', side: b.side, mode: b.mode } : null;
+    }
     case 'join':
       return isId(b.code) ? { action: 'join', code: b.code } : null;
     case 'move': {
@@ -87,6 +90,8 @@ export function parseRequest(body: unknown): GameRequest | null {
       return { action: 'move', gameId: b.gameId, seq, move };
     }
     case 'resign':
+      if (!isId(b.gameId) || (b.match !== undefined && typeof b.match !== 'boolean')) return null;
+      return b.match ? { action: 'resign', gameId: b.gameId, match: true } : { action: 'resign', gameId: b.gameId };
     case 'cancel':
     case 'timeout':
       return isId(b.gameId) ? { action: b.action, gameId: b.gameId } : null;
@@ -98,10 +103,10 @@ export function parseRequest(body: unknown): GameRequest | null {
 /** Runs a validated request for `userId` against the service. */
 function dispatch(store: GameStore, userId: string, req: GameRequest) {
   switch (req.action) {
-    case 'create': return createGame(store, userId, req.side);
+    case 'create': return createGame(store, userId, req.side, secureRandom, req.mode);
     case 'join': return joinGame(store, userId, req.code);
     case 'move': return playMove(store, userId, req.gameId, req.seq, req.move);
-    case 'resign': return resign(store, userId, req.gameId);
+    case 'resign': return resign(store, userId, req.gameId, req.match ?? false);
     case 'cancel': return cancelGame(store, userId, req.gameId);
     case 'timeout': return claimTimeout(store, userId, req.gameId);
   }

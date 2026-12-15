@@ -1,6 +1,6 @@
 /**
  * End-to-end test against a real Supabase stack: accounts, the game server
- * function, row-level security, ratings and live broadcasts.
+ * function, row-level security, unrated casual games and live broadcasts.
  *
  * Skipped unless SUPABASE_TEST_URL and SUPABASE_TEST_ANON_KEY are set (CI sets
  * them, plus SUPABASE_TEST_REQUIRED so it can never skip silently). To run:
@@ -51,7 +51,7 @@ describe.skipIf(!url || !anonKey)('online play on Supabase', () => {
   const stops: (() => void)[] = [];
   afterAll(() => stops.forEach((s) => s()));
 
-  it('plays, validates, broadcasts and rates a full game', async () => {
+  it('plays, validates and broadcasts a casual game, and leaves ratings alone', async () => {
     const alice = await newPlayer('alice');
     const bob = await newPlayer('bob');
     const aliceId = alice.user()!.id;
@@ -89,14 +89,17 @@ describe.skipIf(!url || !anonKey)('online play on Supabase', () => {
     await raw.from('games').update({ status: 'finished' }).eq('id', game.id);
     expect((await alice.getGame(game.id))!.status).toBe('active');
 
+    // A casual game is unrated: resigning ends it without touching ratings or records
+    // (ranked matches are rated; see rankedMatch.integration.test.ts).
     const ended = await bob.send({ action: 'resign', gameId: game.id });
-    expect(ended).toMatchObject({ status: 'finished', result: { winner: 0, reason: 'resign' }, rating_delta: [16, -16] });
+    expect(ended).toMatchObject({ status: 'finished', mode: 'casual', result: { winner: 0, reason: 'resign' }, rating_delta: null });
     const [a, b] = await alice.profiles([aliceId, bobId]).then((ps) => [ps.find((p) => p.id === aliceId)!, ps.find((p) => p.id === bobId)!]);
-    expect(a).toMatchObject({ rating: 1216, wins: 1, games_played: 1 });
-    expect(b).toMatchObject({ rating: 1184, losses: 1, games_played: 1 });
+    expect(a).toMatchObject({ rating: 1200, wins: 0, games_played: 0 });
+    expect(b).toMatchObject({ rating: 1200, losses: 0, games_played: 0 });
 
+    // The leaderboard lists only players with rated results.
     const board = await alice.leaderboard(100);
-    expect(board.map((p) => p.id)).toEqual(expect.arrayContaining([aliceId, bobId]));
+    expect(board.map((p) => p.id)).not.toContain(aliceId);
     expect(await alice.myOpenGames(10)).toEqual([]);
   }, 30_000);
 

@@ -1,12 +1,15 @@
 /**
  * GameStore backed by the Supabase database (see supabase/migrations). Uses a
  * service-role client, which bypasses row-level security, so it must only
- * ever run on the server. Ending a game and updating ratings happens inside
- * the commit_game_update SQL function, in one transaction.
+ * ever run on the server. Starting a game (and a ranked match) and ending a
+ * game (with its match update and ratings) each happen inside one SQL
+ * function, start_game and commit_game_change, in one transaction.
  */
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Move, Player } from '../../src/core';
+import type { OnlineMatch } from '../../src/online/match';
 import type { OnlineGame, OnlineResult } from '../../src/online/protocol';
+import type { MatchUpdate } from './match';
 import type { GameStore, NewGame } from './service';
 
 /** Postgres error code for a unique-constraint violation. */
@@ -20,6 +23,18 @@ function check(error: { message: string } | null): void {
   if (error) throw new Error(`database: ${error.message}`);
 }
 
+/**
+ * Reads a game row as an OnlineGame. Later games of a ranked match have no
+ * invite code (NULL in the database); the protocol spells that ''.
+ */
+function asGame(row: unknown): OnlineGame | null {
+  if (!row) return null;
+  const game = row as OnlineGame & { code: string | null };
+  // A composite-returning SQL function yields an object whose fields are all null when it returned NULL.
+  if (!game.id) return null;
+  return { ...game, code: game.code ?? '' };
+}
+
 /** Creates a GameStore that reads and writes through `db` (a service-role client). */
 export function supabaseStore(db: SupabaseClient): GameStore {
   /** Loads at most one game matching `column = value`. */
@@ -28,7 +43,7 @@ export function supabaseStore(db: SupabaseClient): GameStore {
     if (column === 'id' && !UUID.test(value)) return null;
     const { data, error } = await db.from('games').select('*').eq(column, value).maybeSingle();
     check(error);
-    return data as OnlineGame | null;
+    return asGame(data);
   };
 
   return {
@@ -37,7 +52,7 @@ export function supabaseStore(db: SupabaseClient): GameStore {
       const { data, error } = await db.from('games').insert(game).select('*').single();
       if (error?.code === UNIQUE_VIOLATION) return 'code_taken';
       check(error);
-      return data as OnlineGame;
+      return asGame(data)!;
     },
 
     /** Loads a game by id. */
@@ -46,26 +61,28 @@ export function supabaseStore(db: SupabaseClient): GameStore {
     /** Loads a game by invite code. */
     getGameByCode: (code) => getBy('code', code),
 
-    /** Fills the open seat and starts the game and its turn clock, guarded so only one joiner can win the race. */
+    /** Fills the open seat and starts the game, its clock and (if ranked) its match, through the atomic SQL function. */
     async seatPlayer(id: string, seat: 'dark' | 'light', userId: string) {
-      const now = new Date().toISOString();
-      const { data, error } = await db.from('games')
-        .update({ [seat]: userId, status: 'active', updated_at: now, turn_started_at: now })
-        .eq('id', id).eq('status', 'waiting').is(seat, null)
-        .select('*').maybeSingle();
+      const { data, error } = await db.rpc('start_game', { p_game: id, p_seat: seat, p_user: userId });
       check(error);
-      return data as OnlineGame | null;
+      return asGame(data);
     },
 
-    /** Appends a move / ends the game through the atomic SQL function. */
-    async commit(id: string, expected: number, move: Move | null, toMove: Player, result: OnlineResult | null) {
-      const { data, error } = await db.rpc('commit_game_update', {
-        p_game: id, p_expected: expected, p_move: move, p_to_move: toMove, p_result: result,
+    /** Appends a move / ends the game (and moves its match on) through the atomic SQL function. */
+    async commit(id: string, expected: number, move: Move | null, toMove: Player, result: OnlineResult | null, match?: MatchUpdate | null) {
+      const { data, error } = await db.rpc('commit_game_change', {
+        p_game: id, p_expected: expected, p_move: move, p_to_move: toMove, p_result: result, p_match: match ?? null,
       });
       check(error);
-      // A composite-returning function yields an object whose fields are all null when it returned NULL.
-      const row = data as OnlineGame | null;
-      return row && row.id ? row : null;
+      return asGame(data);
+    },
+
+    /** Loads a match by id. */
+    async getMatch(id: string) {
+      if (!UUID.test(id)) return null;
+      const { data, error } = await db.from('matches').select('*').eq('id', id).maybeSingle();
+      check(error);
+      return data as OnlineMatch | null;
     },
 
     /** Aborts a game that is still waiting. */
@@ -75,7 +92,7 @@ export function supabaseStore(db: SupabaseClient): GameStore {
         .eq('id', id).eq('status', 'waiting')
         .select('*').maybeSingle();
       check(error);
-      return data as OnlineGame | null;
+      return asGame(data);
     },
   };
 }
