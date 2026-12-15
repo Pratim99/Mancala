@@ -13,6 +13,7 @@ import {
   CODE_ALPHABET, CODE_LENGTH, normalizeCode, replay, sideOf, toOnlineResult,
   type GameErrorCode, type OnlineGame, type OnlineResult,
 } from '../../src/online/protocol';
+import { turnTimedOut } from '../../src/online/turnClock';
 
 /** The fields needed to insert a new waiting game. */
 export interface NewGame {
@@ -30,12 +31,16 @@ export interface GameStore {
   getGame(id: string): Promise<OnlineGame | null>;
   /** Loads a game by invite code, or null. */
   getGameByCode(code: string): Promise<OnlineGame | null>;
-  /** Seats `userId` in the empty `seat` and starts the game, only if it is still waiting with that seat open. */
+  /**
+   * Seats `userId` in the empty `seat` and starts the game (and Dark's turn
+   * clock), only if it is still waiting with that seat open.
+   */
   seatPlayer(id: string, seat: 'dark' | 'light', userId: string): Promise<OnlineGame | null>;
   /**
-   * Appends `move` (or nothing, for a resignation) to an active game whose
-   * move_count is still `expected`; ends the game and updates ratings when
-   * `result` is given. Returns null if the game changed in the meantime.
+   * Appends `move` (or nothing, for a resignation or timeout) to an active
+   * game whose move_count is still `expected`, restarting the turn clock when
+   * a sow completes a turn; ends the game and updates ratings when `result`
+   * is given. Returns null if the game changed in the meantime.
    */
   commit(id: string, expected: number, move: Move | null, toMove: Player, result: OnlineResult | null): Promise<OnlineGame | null>;
   /** Marks a waiting game as aborted. Returns null if it is no longer waiting. */
@@ -50,6 +55,9 @@ export class ServiceError extends Error {
     this.name = 'ServiceError';
   }
 }
+
+/** The current time in milliseconds; injectable so tests can move the clock. */
+export type Clock = () => number;
 
 /** Source of random numbers in [0, 1); injectable so tests are repeatable. */
 export type RandomSource = () => number;
@@ -72,7 +80,7 @@ export function makeCode(random: RandomSource = secureRandom): string {
 const MAX_ATTEMPTS = 5;
 
 /** Loads a game or throws not_found. */
-async function mustGet(store: GameStore, id: string): Promise<OnlineGame> {
+export async function mustGet(store: GameStore, id: string): Promise<OnlineGame> {
   const game = await store.getGame(id);
   if (!game) throw new ServiceError('not_found', 'That game does not exist.');
   return game;
@@ -114,9 +122,11 @@ export async function joinGame(store: GameStore, userId: string, rawCode: string
 /**
  * Plays one half-move for `userId`. `seq` is the number of half-moves the
  * player's browser had seen; a mismatch means it is out of date (conflict).
+ * A move that arrives after the player's turn clock ran out is refused and
+ * ends the game as a loss on time instead.
  */
 export async function playMove(
-  store: GameStore, userId: string, gameId: string, seq: number, move: Move,
+  store: GameStore, userId: string, gameId: string, seq: number, move: Move, now: Clock = Date.now,
 ): Promise<OnlineGame> {
   const game = await mustGet(store, gameId);
   const side = sideOf(game, userId);
@@ -125,6 +135,10 @@ export async function playMove(
   if (seq !== game.move_count) throw new ServiceError('conflict', 'Your board is out of date; it will refresh.');
   const state = replay(game.moves);
   if (state.toMove !== side) throw new ServiceError('forbidden', 'It is not your turn.');
+  if (turnTimedOut(game, now())) {
+    await store.commit(game.id, game.move_count, null, game.to_move, { winner: opponent(side), reason: 'timeout' });
+    throw new ServiceError('conflict', 'Your time for this turn ran out, so the game is over.');
+  }
   if (!isLegal(state, move)) throw new ServiceError('illegal_move', 'That move is not legal.');
   const next = applyMove(state, move);
   const result = next.result ? toOnlineResult(next.result) : null;

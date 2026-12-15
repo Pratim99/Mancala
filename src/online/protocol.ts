@@ -13,8 +13,8 @@ import {
 /** Lifecycle of an online game. */
 export type GameStatus = 'waiting' | 'active' | 'finished' | 'aborted';
 
-/** How an online game ended: any rules-engine reason, or a resignation. */
-export type OnlineWinReason = WinReason | 'resign';
+/** How an online game ended: any rules-engine reason, a resignation, or a player's turn clock running out. */
+export type OnlineWinReason = WinReason | 'resign' | 'timeout';
 
 /** Result of a finished online game. `winner` is null only for a draw. */
 export interface OnlineResult {
@@ -42,6 +42,8 @@ export interface OnlineGame {
   moves: Move[];
   move_count: number;
   to_move: Player;
+  /** When the current player's turn began (ISO time); their turn clock runs from here. */
+  turn_started_at: string;
   result: OnlineResult | null;
   /** Rating change applied at the end, as [dark, light]. */
   rating_delta: [number, number] | null;
@@ -66,7 +68,9 @@ export type GameRequest =
   | { action: 'join'; code: string }
   | { action: 'move'; gameId: string; seq: number; move: Move }
   | { action: 'resign'; gameId: string }
-  | { action: 'cancel'; gameId: string };
+  | { action: 'cancel'; gameId: string }
+  /** Ends the game as a loss for the player to move if their turn clock has run out. */
+  | { action: 'timeout'; gameId: string };
 
 /** Machine-readable error codes the game function can return. */
 export type GameErrorCode =

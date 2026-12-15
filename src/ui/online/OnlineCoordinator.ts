@@ -19,10 +19,10 @@ import { PLAYER_NAMES, type Move, type Player } from '../../core';
 import { OnlineError, createSupabaseBackend, type AuthUser, type OnlineBackend } from '../../online/backend';
 import type { OnlineConfig } from '../../online/config';
 import { isNewer, normalizeCode, sideOf, type GameRequest, type OnlineGame, type Profile } from '../../online/protocol';
-
 import { Captcha, loadTurnstile } from '../../online/turnstile';
 import { readSaved, writeSaved } from '../storage';
 import { OnlineView, describeEnd, type OnlineActions } from './OnlineView';
+import { turnTimeLeft, turnTimedOut } from '../../online/turnClock';
 
 /** The local player's place in the online game on the board. */
 export interface OnlineSeat {
@@ -69,6 +69,10 @@ export class OnlineCoordinator implements OnlineActions {
 
   /** The game on the board, as last confirmed by the server. */
   private game: OnlineGame | null = null;
+  /** Ticks once a second while a game is on screen, to run the turn clock. */
+  private clockTimer: ReturnType<typeof setInterval> | null = null;
+  /** When we last asked the server to end the game on time (ms), so we ask at most every few seconds. */
+  private lastTimeoutClaim = 0;
   private stopWatching: (() => void) | null = null;
   /** Cache of profiles by account id (names and ratings). */
   private readonly profiles = new Map<string, Profile>();
@@ -266,13 +270,37 @@ export class OnlineCoordinator implements OnlineActions {
     this.view.setMessage(null);
     this.applyGame(game, true);
     this.stopWatching = this.backend!.watch(game.id, (g) => this.applyGame(g));
+    this.clockTimer = setInterval(() => this.tickClock(), 1000);
   }
 
   /** Stops following the current game. */
   private closeGame(): void {
     this.stopWatching?.();
     this.stopWatching = null;
+    if (this.clockTimer !== null) clearInterval(this.clockTimer);
+    this.clockTimer = null;
     this.game = null;
+  }
+
+  /**
+   * Updates the turn clock in the card and, once the player to move has run
+   * out of time (plus the server's grace period), asks the server to end the
+   * game on time. Both players' browsers ask, so the game ends even if one of
+   * them has left; the server checks the clock itself and refuses early asks.
+   */
+  private tickClock(): void {
+    const game = this.game;
+    const backend = this.backend;
+    if (!game || !backend || game.status !== 'active') {
+      this.view.showClock(null);
+      return;
+    }
+    const now = Date.now();
+    this.view.showClock({ toMove: game.to_move, yours: game.to_move === this.side(), msLeft: turnTimeLeft(game, now) });
+    if (this.side() === null || !turnTimedOut(game, now) || now - this.lastTimeoutClaim < 5000) return;
+    this.lastTimeoutClaim = now;
+    // Quiet on failure: the server may see a slightly different clock, and we try again shortly.
+    backend.send({ action: 'timeout', gameId: game.id }).then((g) => this.applyGame(g), () => {});
   }
 
   /**
@@ -296,9 +324,11 @@ export class OnlineCoordinator implements OnlineActions {
     });
     this.board.showOnlineGame(this.seat(), next.moves, force);
     this.renderGame();
+    this.tickClock();
 
     if (justEnded) {
-      if (next.result?.reason === 'resign') {
+      // The rules engine knows nothing of resignations or turn clocks, so announce those here.
+      if (next.result?.reason === 'resign' || next.result?.reason === 'timeout') {
         const players = this.players();
         this.board.showResult(next.result.winner === this.side() ? 'You win' : `${PLAYER_NAMES[next.result.winner ?? 0]} wins`,
           describeEnd(next, this.side(), players));
