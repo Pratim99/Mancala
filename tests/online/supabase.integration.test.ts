@@ -10,6 +10,7 @@
 import { createClient } from '@supabase/supabase-js';
 import { afterAll, describe, expect, it } from 'vitest';
 import { legalMoves } from '../../src/core';
+import { RATE_LIMITS } from '../../server/game/rateLimit';
 import { OnlineError, createSupabaseBackend, type OnlineBackend } from '../../src/online/backend';
 import { replay, type OnlineGame } from '../../src/online/protocol';
 
@@ -114,5 +115,28 @@ describe.skipIf(!url || !anonKey)('online play on Supabase', () => {
     // Rejoining your own game is allowed (e.g. after a reload).
     expect((await dave.send({ action: 'join', code: g.code })).id).toBe(g.id);
     await expectCode(erin.send({ action: 'join', code: 'ZZZZZZ' }), 'not_found');
+  }, 30_000);
+
+  it('rate-limits join attempts per account in the database', async () => {
+    const frank = await newPlayer('frank');
+    const grace = await newPlayer('grace');
+    // erin's test above used one join; frank starts from zero.
+    for (let i = 0; i < RATE_LIMITS.join.limit; i++) {
+      await expectCode(frank.send({ action: 'join', code: 'ZZZZZZ' }), 'not_found');
+    }
+    await expectCode(frank.send({ action: 'join', code: 'ZZZZZZ' }), 'rate_limited');
+    // The limit is per account: grace is unaffected, and frank may still create games.
+    await expectCode(grace.send({ action: 'join', code: 'ZZZZZZ' }), 'not_found');
+    expect((await frank.send({ action: 'create', side: 0 })).status).toBe('waiting');
+  }, 60_000);
+
+  it('keeps the rate-limit counters away from browsers', async () => {
+    const heidi = await newPlayer('heidi');
+    await heidi.send({ action: 'create', side: 0 });
+    const raw = createClient(url!, anonKey!);
+    const rpc = await raw.rpc('hit_rate_limit', { p_user: heidi.user()!.id, p_bucket: 'request', p_limit: 1, p_window_seconds: 60 });
+    expect(rpc.error).not.toBeNull();
+    const read = await raw.from('rate_limits').select('*');
+    expect(read.error ?? read.data).toSatisfy((r: unknown) => r !== null && (!Array.isArray(r) || r.length === 0));
   }, 30_000);
 });

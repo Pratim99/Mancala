@@ -30,11 +30,12 @@ jobs:
       - name: Match hosted projects (no automatic table grants)
         # Hosted Supabase projects do not open new tables to the API roles by
         # default, but the local stack does. Remove those grants, then re-apply
-        # only what our migrations grant, so tests fail if a grant is missing.
+        # only what our migrations grant (every *_grants.sql file), so tests
+        # fail if a grant is missing.
         run: |
           DB=postgresql://postgres:postgres@127.0.0.1:54322/postgres
           psql "$DB" -v ON_ERROR_STOP=1 -c "revoke all on all tables in schema public from anon, authenticated, service_role; revoke execute on all functions in schema public from anon, authenticated, service_role;"
-          psql "$DB" -v ON_ERROR_STOP=1 -f supabase/migrations/20261215010000_explicit_grants.sql
+          for f in supabase/migrations/*_grants.sql; do psql "$DB" -v ON_ERROR_STOP=1 -f "$f"; done
       - name: Export local Supabase settings
         run: |
           npx supabase status -o env > /tmp/sb.env
@@ -43,6 +44,7 @@ jobs:
           {
             echo "SUPABASE_TEST_URL=$API_URL"
             echo "SUPABASE_TEST_ANON_KEY=$KEY"
+            echo "SUPABASE_TEST_SERVICE_KEY=${SECRET_KEY:-$SERVICE_ROLE_KEY}"
             echo "VITE_SUPABASE_URL=$API_URL"
             echo "VITE_SUPABASE_ANON_KEY=$KEY"
           } >> "$GITHUB_ENV"

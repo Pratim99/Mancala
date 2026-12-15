@@ -31,10 +31,14 @@ export interface OnlineBackend {
   user(): AuthUser | null;
   /** Calls `listener` whenever the user signs in or out. Returns an unsubscribe function. */
   onAuthChange(listener: (user: AuthUser | null) => void): () => void;
-  /** Creates an account. Resolves to true if the player must confirm their email before signing in. */
-  signUp(email: string, password: string, username: string): Promise<boolean>;
-  /** Signs in with email and password. */
-  signIn(email: string, password: string): Promise<void>;
+  /**
+   * Creates an account. Resolves to true if the player must confirm their
+   * email before signing in. `captchaToken` is the Turnstile token, required
+   * when the project has bot protection turned on.
+   */
+  signUp(email: string, password: string, username: string, captchaToken?: string): Promise<boolean>;
+  /** Signs in with email and password (plus the Turnstile token when bot protection is on). */
+  signIn(email: string, password: string, captchaToken?: string): Promise<void>;
   /** Signs out on this device. */
   signOut(): Promise<void>;
   /** Loads profiles by account id (unknown ids are skipped). */
@@ -57,9 +61,15 @@ export interface OnlineBackend {
   watch(gameId: string, onGame: (game: OnlineGame) => void): () => void;
 }
 
+/** Supabase Auth's error code when the Turnstile token is missing, used or invalid. */
+const CAPTCHA_FAILED = 'captcha_failed';
+
 /** Turns a Supabase auth error into an OnlineError with a friendly message. */
-function authError(err: { message: string } | null): void {
+export function authError(err: { message: string; code?: string } | null): void {
   if (!err) return;
+  if (err.code === CAPTCHA_FAILED) {
+    throw new OnlineError('auth', 'The "are you human?" check failed or expired. Please complete it and try again.');
+  }
   throw new OnlineError('auth', err.message || 'Sign-in failed.');
 }
 
@@ -78,6 +88,12 @@ export async function createSupabaseBackend(config: OnlineConfig): Promise<Onlin
   await backend.ready;
   return backend;
 }
+
+/**
+ * The columns of `games` a browser may read: every column except the private
+ * invite code (the database refuses `select *` on games from browsers).
+ */
+const GAME_COLUMNS = 'id, status, dark, light, created_by, moves, move_count, to_move, result, rating_delta, created_at, updated_at';
 
 /** OnlineBackend over a Supabase project (auth, PostgREST, Edge Function, Realtime). */
 class SupabaseBackend implements OnlineBackend {
@@ -115,12 +131,13 @@ class SupabaseBackend implements OnlineBackend {
   }
 
   /** Creates an account; the username travels as metadata and the database trigger stores it. */
-  async signUp(email: string, password: string, username: string): Promise<boolean> {
+  async signUp(email: string, password: string, username: string, captchaToken?: string): Promise<boolean> {
     const { data, error } = await this.client.auth.signUp({
       email,
       password,
       options: {
         data: { username },
+        captchaToken,
         emailRedirectTo: typeof location === 'undefined' ? undefined : location.href.split('?')[0],
       },
     });
@@ -128,9 +145,9 @@ class SupabaseBackend implements OnlineBackend {
     return !data.session;
   }
 
-  /** Signs in with a password. */
-  async signIn(email: string, password: string): Promise<void> {
-    const { error } = await this.client.auth.signInWithPassword({ email, password });
+  /** Signs in with a password; Supabase checks the Turnstile token with Cloudflare first. */
+  async signIn(email: string, password: string, captchaToken?: string): Promise<void> {
+    const { error } = await this.client.auth.signInWithPassword({ email, password, options: { captchaToken } });
     authError(error);
   }
 
@@ -168,18 +185,30 @@ class SupabaseBackend implements OnlineBackend {
   async myOpenGames(limit: number): Promise<OnlineGame[]> {
     if (!this.current) return [];
     const me = this.current.id;
-    const { data, error } = await this.client.from('games').select('*')
+    const { data, error } = await this.client.from('games').select(GAME_COLUMNS)
       .or(`dark.eq.${me},light.eq.${me}`).in('status', ['waiting', 'active'])
       .order('updated_at', { ascending: false }).limit(limit);
     readError(error);
-    return (data ?? []) as OnlineGame[];
+    return Promise.all(((data ?? []) as unknown as OnlineGame[]).map((g) => this.withCode(g)));
   }
 
   /** Reads one game. */
   async getGame(id: string): Promise<OnlineGame | null> {
-    const { data, error } = await this.client.from('games').select('*').eq('id', id).maybeSingle();
+    const { data, error } = await this.client.from('games').select(GAME_COLUMNS).eq('id', id).maybeSingle();
     readError(error);
-    return data as OnlineGame | null;
+    return data ? this.withCode(data as unknown as OnlineGame) : null;
+  }
+
+  /**
+   * Adds the invite code to a game read from the table, which never includes
+   * it. Only a waiting game needs one (its link is shown until someone joins),
+   * and the database only reveals it to a player seated in that game.
+   */
+  private async withCode(game: OnlineGame): Promise<OnlineGame> {
+    if (game.status !== 'waiting' || !this.current) return { ...game, code: '' };
+    const { data, error } = await this.client.rpc('invite_code', { p_game: game.id });
+    readError(error);
+    return { ...game, code: typeof data === 'string' ? data : '' };
   }
 
   /** POSTs a request to the game function with the session token. */
@@ -211,7 +240,8 @@ class SupabaseBackend implements OnlineBackend {
     const channel = this.client.channel(`game:${gameId}`, { config: { private: true } });
     channel
       .on('broadcast', { event: 'game' }, ({ payload }) => {
-        if (!stopped) onGame(payload as OnlineGame);
+        // Live updates leave out the private invite code.
+        if (!stopped) onGame({ ...(payload as OnlineGame), code: '' });
       })
       .subscribe((status) => {
         // Fill any gap missed while (re)connecting by reading the row once.

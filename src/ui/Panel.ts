@@ -64,7 +64,7 @@ const RULES_HTML = `
     <li><strong>Place</strong> one bead from your supply on any ring cell (skipped once your supply is empty).</li>
     <li><strong>Sow</strong>: choose a cell holding at least one of your beads. Lift <em>all</em> your beads there
       (your opponent's stay) and drop one per cell in a straight line, in any of 8 directions.
-      The whole line must fit on the board.</li>
+      The whole line must fit on the board. (You may not place a bead where you then could not sow.)</li>
   </ol>
   <p><strong>Ownership.</strong> A square belongs to whoever has strictly more beads on it.
      A tied well belongs to the last player who sowed onto it (shown by a dashed halo and an <em>=</em> mark).

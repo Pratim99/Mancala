@@ -25,7 +25,12 @@ export interface OnlineResult {
 /** One row of the `games` table, exactly as the database returns it. */
 export interface OnlineGame {
   id: string;
-  /** Six-character invite code, e.g. "K7Q2ZP". */
+  /**
+   * Six-character invite code, e.g. "K7Q2ZP". Private to the players seated
+   * in the game: browsers cannot read it from the table or from live
+   * updates, so there it is '' unless the backend fetched it for a seated
+   * player of a waiting game (see invite_code in supabase/migrations).
+   */
   code: string;
   status: GameStatus;
   /** Account id seated as Dark (moves first), or null while the seat is open. */
@@ -71,6 +76,7 @@ export type GameErrorCode =
   | 'forbidden'
   | 'conflict'
   | 'illegal_move'
+  | 'rate_limited'
   | 'server_error';
 
 /** The game function's reply: the updated game, or an error. */

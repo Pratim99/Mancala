@@ -5,12 +5,14 @@
 import { describe, expect, it } from 'vitest';
 import { legalMoves, type Move } from '../../src/core';
 import { handleRequest, parseRequest } from '../../server/game/handler';
+import { RATE_LIMITS, bucketsFor, checkRateLimits } from '../../server/game/rateLimit';
 import {
   ServiceError, cancelGame, createGame, joinGame, makeCode, playMove, resign,
 } from '../../server/game/service';
 import {
   CODE_ALPHABET, isNewer, normalizeCode, parseMove, replay, sameMove, sideOf, type OnlineGame,
 } from '../../src/online/protocol';
+import { MemoryRateLimiter } from './memoryRateLimiter';
 import { MemoryStore } from './memoryStore';
 
 /** Expects `promise` to reject with a ServiceError carrying `code`. */
@@ -149,17 +151,20 @@ describe('game service', () => {
 
 describe('game function HTTP handler', () => {
   /** Sends `body` to the handler as `user` (null = no token). */
-  async function call(store: MemoryStore, user: string | null, body: unknown, method = 'POST'): Promise<{ status: number; json: any }> {
+  async function call(
+    store: MemoryStore, user: string | null, body: unknown, method = 'POST', limiter = new MemoryRateLimiter(),
+  ): Promise<{ status: number; json: any; headers: Headers }> {
     const req = new Request('http://local/game', {
       method,
       headers: user ? { Authorization: `Bearer token-${user}` } : {},
-      body: method === 'POST' ? JSON.stringify(body) : undefined,
+      body: method === 'POST' ? (typeof body === 'string' ? body : JSON.stringify(body)) : undefined,
     });
     const res = await handleRequest(req, {
       store,
       authenticate: async (t) => (t.startsWith('token-') ? t.slice(6) : null),
+      rateLimiter: limiter,
     });
-    return { status: res.status, json: res.status === 204 ? null : await res.json() };
+    return { status: res.status, json: res.status === 204 ? null : await res.json(), headers: res.headers };
   }
 
   it('answers CORS preflight and requires sign-in', async () => {
@@ -188,5 +193,72 @@ describe('game function HTTP handler', () => {
     expect((await call(store, 'alice', { action: 'fly' })).status).toBe(400);
     expect(parseRequest({ action: 'move', gameId: 'g', seq: -1, move: { kind: 'place', cell: 0 } })).toBeNull();
     expect(parseRequest({ action: 'resign', gameId: 'g' })).toEqual({ action: 'resign', gameId: 'g' });
+  });
+
+  it('refuses an account that goes over the request limit, with Retry-After', async () => {
+    const store = new MemoryStore();
+    const limiter = new MemoryRateLimiter();
+    const { limit, windowSeconds } = RATE_LIMITS.request;
+    // Use up the general budget with cheap reads of a game that does not exist.
+    for (let i = 0; i < limit; i++) {
+      const r = await call(store, 'alice', { action: 'resign', gameId: 'nope' }, 'POST', limiter);
+      expect(r.status).toBe(404);
+    }
+    const over = await call(store, 'alice', { action: 'resign', gameId: 'nope' }, 'POST', limiter);
+    expect(over).toMatchObject({ status: 429, json: { error: { code: 'rate_limited' } } });
+    expect(over.headers.get('Retry-After')).toBe(String(windowSeconds));
+    expect(over.headers.get('Access-Control-Allow-Origin')).toBe('*');
+    // Other accounts are unaffected, and the account recovers in the next window.
+    expect((await call(store, 'bob', { action: 'create', side: 0 }, 'POST', limiter)).status).toBe(200);
+    limiter.now += windowSeconds * 1000;
+    expect((await call(store, 'alice', { action: 'create', side: 0 }, 'POST', limiter)).status).toBe(200);
+  });
+
+  it('counts malformed requests against the limit too', async () => {
+    const store = new MemoryStore();
+    const limiter = new MemoryRateLimiter();
+    expect((await call(store, 'alice', 'not json', 'POST', limiter)).status).toBe(400);
+    expect((await call(store, 'alice', { action: 'fly' }, 'POST', limiter)).status).toBe(400);
+    expect(limiter.hits('alice', 'request')).toBe(2);
+    // Requests without a valid sign-in are refused before anything is counted.
+    expect((await call(store, null, { action: 'create', side: 0 }, 'POST', limiter)).status).toBe(401);
+    expect(limiter.hits('alice', 'request')).toBe(2);
+  });
+
+  it('limits game creation and join attempts separately from moves', async () => {
+    const store = new MemoryStore();
+    const limiter = new MemoryRateLimiter();
+    for (let i = 0; i < RATE_LIMITS.create.limit; i++) {
+      expect((await call(store, 'alice', { action: 'create', side: 0 }, 'POST', limiter)).status).toBe(200);
+    }
+    const tooMany = await call(store, 'alice', { action: 'create', side: 0 }, 'POST', limiter);
+    expect(tooMany).toMatchObject({ status: 429, json: { error: { code: 'rate_limited' } } });
+    expect(store.games.size).toBe(RATE_LIMITS.create.limit);
+
+    for (let i = 0; i < RATE_LIMITS.join.limit; i++) {
+      expect((await call(store, 'carol', { action: 'join', code: 'ABCDEF' }, 'POST', limiter)).status).toBe(404);
+    }
+    expect((await call(store, 'carol', { action: 'join', code: 'ABCDEF' }, 'POST', limiter)).status).toBe(429);
+    // Carol can still play: the move budget is separate from the join budget.
+    const game = [...store.games.values()][0];
+    expect((await call(store, 'carol', { action: 'resign', gameId: game.id }, 'POST', limiter)).status).toBe(403);
+  });
+});
+
+describe('rate limit buckets', () => {
+  it('counts every request generally and costly actions on their own', () => {
+    expect(bucketsFor({ action: 'create', side: 0 })).toEqual(['request', 'create']);
+    expect(bucketsFor({ action: 'join', code: 'ABCDEF' })).toEqual(['request', 'join']);
+    expect(bucketsFor({ action: 'resign', gameId: 'g' })).toEqual(['request']);
+    expect(bucketsFor(null)).toEqual(['request']);
+  });
+
+  it('stops at the first bucket over its limit', async () => {
+    const limiter = new MemoryRateLimiter();
+    const limits = { request: { limit: 1, windowSeconds: 60 }, create: { limit: 5, windowSeconds: 60 }, join: { limit: 5, windowSeconds: 60 } };
+    expect(await checkRateLimits(limiter, 'u', { action: 'create', side: 0 }, limits)).toBeNull();
+    expect(await checkRateLimits(limiter, 'u', { action: 'create', side: 0 }, limits)).toBe('request');
+    // The refused request did not use up the create budget.
+    expect(limiter.hits('u', 'create')).toBe(1);
   });
 });

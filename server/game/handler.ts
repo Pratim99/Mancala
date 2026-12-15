@@ -1,10 +1,11 @@
 /**
  * HTTP layer of the `game` server function: CORS, sign-in check, request
- * parsing and error mapping. Turns a web Request into a call on the game
+ * parsing, per-account rate limits and error mapping. Turns a web Request into a call on the game
  * service and its result into a JSON Response. Runtime-neutral (standard
  * Request/Response only), so it runs in Deno on Supabase and in Vitest.
  */
 import { parseMove, type GameErrorCode, type GameRequest, type GameResponse } from '../../src/online/protocol';
+import { RATE_LIMITS, checkRateLimits, type RateBucket, type RateLimiter } from './rateLimit';
 import { ServiceError, cancelGame, createGame, joinGame, playMove, resign, type GameStore } from './service';
 
 /** What the handler needs from its environment. */
@@ -12,6 +13,8 @@ export interface HandlerDeps {
   store: GameStore;
   /** Returns the account id for a bearer token, or null if it is not a valid signed-in session. */
   authenticate(token: string): Promise<string | null>;
+  /** Counts each signed-in account's requests and refuses bursts. */
+  rateLimiter: RateLimiter;
 }
 
 /** HTTP status for each error code. */
@@ -22,6 +25,7 @@ const STATUS: Record<GameErrorCode, number> = {
   not_found: 404,
   conflict: 409,
   illegal_move: 422,
+  rate_limited: 429,
   server_error: 500,
 };
 
@@ -38,14 +42,27 @@ const CORS: Record<string, string> = {
 /** Largest request body accepted, in bytes; real requests are under 200. */
 const MAX_BODY_BYTES = 2048;
 
-/** Builds a JSON response with CORS headers. */
-function json(body: GameResponse, status = 200): Response {
-  return new Response(JSON.stringify(body), { status, headers: { ...CORS, 'Content-Type': 'application/json' } });
+/** What the player is told when a bucket's limit is reached. */
+const LIMIT_MESSAGES: Record<RateBucket, string> = {
+  request: 'Too many requests. Please wait a minute and try again.',
+  create: 'You have started a lot of games recently. Please wait a few minutes.',
+  join: 'Too many join attempts. Please wait a few minutes.',
+};
+
+/** Builds a JSON response with CORS headers (plus any `extra` headers). */
+function json(body: GameResponse, status = 200, extra: Record<string, string> = {}): Response {
+  return new Response(JSON.stringify(body), { status, headers: { ...CORS, 'Content-Type': 'application/json', ...extra } });
 }
 
 /** Builds an error response. */
-function fail(code: GameErrorCode, message: string): Response {
-  return json({ error: { code, message } }, STATUS[code]);
+function fail(code: GameErrorCode, message: string, extra?: Record<string, string>): Response {
+  return json({ error: { code, message } }, STATUS[code], extra);
+}
+
+/** Logs an unexpected failure and returns a generic server error. */
+function crash(err: unknown): Response {
+  console.error('game function failed', err);
+  return fail('server_error', 'Something went wrong on the server.');
 }
 
 /** True if `v` is a non-empty string of reasonable length (ids, codes). */
@@ -97,21 +114,32 @@ export async function handleRequest(request: Request, deps: HandlerDeps): Promis
   if (!userId) return fail('unauthorized', 'Please sign in to play online.');
 
   const text = await request.text();
-  if (text.length > MAX_BODY_BYTES) return fail('bad_request', 'Request too large.');
-  let body: unknown;
-  try {
-    body = JSON.parse(text);
-  } catch {
-    return fail('bad_request', 'Request body must be JSON.');
+  let req: GameRequest | null = null;
+  let problem: string | null = null;
+  if (text.length > MAX_BODY_BYTES) problem = 'Request too large.';
+  else {
+    try {
+      req = parseRequest(JSON.parse(text));
+      if (!req) problem = 'Malformed request.';
+    } catch {
+      problem = 'Request body must be JSON.';
+    }
   }
-  const req = parseRequest(body);
-  if (!req) return fail('bad_request', 'Malformed request.');
+
+  // Bad requests count too, so a script cannot flood the server with them.
+  try {
+    const over = await checkRateLimits(deps.rateLimiter, userId, req);
+    // Retry-After is an upper bound: the current window ends at most this many seconds from now.
+    if (over) return fail('rate_limited', LIMIT_MESSAGES[over], { 'Retry-After': String(RATE_LIMITS[over].windowSeconds) });
+  } catch (err) {
+    return crash(err);
+  }
+  if (!req) return fail('bad_request', problem ?? 'Malformed request.');
 
   try {
     return json({ game: await dispatch(deps.store, userId, req) });
   } catch (err) {
     if (err instanceof ServiceError) return fail(err.code, err.message);
-    console.error('game function failed', err);
-    return fail('server_error', 'Something went wrong on the server.');
+    return crash(err);
   }
 }

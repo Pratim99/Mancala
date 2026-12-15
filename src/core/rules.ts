@@ -88,10 +88,35 @@ export function beadsOnOwnedSquares(s: GameState, p: Player): number {
   return n;
 }
 
-/** Lists every ring cell the mover may place on (all 36 while they have supply). */
+/**
+ * True if a stack of `k` beads on `cell` could be sown: some
+ * direction has room for the whole line.
+ */
+function canSowFrom(cell: Cell, k: number): boolean {
+  return k > 0 && DIRECTIONS.some((dir) => sowPath(cell, dir, k) !== null);
+}
+
+/** True if the mover has at least one legal sow, as if `extra` held one more of their beads. */
+function hasSowAfterPlacing(s: GameState, extra: Cell): boolean {
+  const me = s.toMove;
+  for (let cell = 0; cell < CELL_COUNT; cell++) {
+    if (canSowFrom(cell, s.beads[cell][me] + (cell === extra ? 1 : 0))) return true;
+  }
+  return false;
+}
+
+/**
+ * Lists every ring cell the mover may place on: any ring cell while they have
+ * supply, except one that would leave them no legal sow afterwards (a stack
+ * of 10 on a ring cell fits in no direction). Without that exception a player
+ * could freeze the game in the middle of their own turn. Some ring cell
+ * always stays open: a player holds at most 27 beads on the board when
+ * placing, so at least 9 of the 36 ring cells hold none of theirs, and a
+ * single bead there can always be sown inward.
+ */
 export function legalPlacements(s: GameState): Cell[] {
   if (s.phase !== 'place' || s.supply[s.toMove] === 0) return [];
-  return RING_CELLS.slice();
+  return RING_CELLS.filter((cell) => hasSowAfterPlacing(s, cell));
 }
 
 /**
@@ -126,11 +151,13 @@ function isValidCell(cell: number): boolean {
 
 /**
  * True if `m` is legal in state `s`: right phase, a real cell, a placement on
- * the ring, or a sow in one of the 8 directions whose whole line fits.
+ * the ring that still leaves a legal sow, or a sow in one of the 8 directions
+ * whose whole line fits.
  */
 export function isLegal(s: GameState, m: Move): boolean {
   if (m.kind === 'place') {
-    return s.phase === 'place' && s.supply[s.toMove] > 0 && isValidCell(m.cell) && isRing(m.cell);
+    return s.phase === 'place' && s.supply[s.toMove] > 0 && isValidCell(m.cell) && isRing(m.cell)
+      && hasSowAfterPlacing(s, m.cell);
   }
   if (s.phase !== 'sow' || !isValidCell(m.from)) return false;
   if (!DIRECTIONS.some((d) => d[0] === m.dir[0] && d[1] === m.dir[1])) return false;
