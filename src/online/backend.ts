@@ -57,12 +57,6 @@ export interface OnlineBackend {
   watch(gameId: string, onGame: (game: OnlineGame) => void): () => void;
 }
 
-/**
- * The columns of `games` a browser may read: every column except the private
- * invite code (the database refuses `select *` on games from browsers).
- */
-const GAME_COLUMNS = 'id, status, dark, light, created_by, moves, move_count, to_move, result, rating_delta, created_at, updated_at';
-
 /** Turns a Supabase auth error into an OnlineError with a friendly message. */
 function authError(err: { message: string } | null): void {
   if (!err) return;
@@ -84,6 +78,12 @@ export async function createSupabaseBackend(config: OnlineConfig): Promise<Onlin
   await backend.ready;
   return backend;
 }
+
+/**
+ * The columns of `games` a browser may read: every column except the private
+ * invite code (the database refuses `select *` on games from browsers).
+ */
+const GAME_COLUMNS = 'id, status, dark, light, created_by, moves, move_count, to_move, result, rating_delta, created_at, updated_at';
 
 /** OnlineBackend over a Supabase project (auth, PostgREST, Edge Function, Realtime). */
 class SupabaseBackend implements OnlineBackend {
