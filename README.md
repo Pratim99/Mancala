@@ -88,8 +88,13 @@ game's first name, Five Wells; the rules are the same).
 
 ### Playing online
 
-<<<<<<< HEAD
-- Choose **Online**, then sign in or create an account (email, password, username).
+- Press **Sign in to play online** under the title (or choose the **Online** mode), then sign
+  in or create an account (email, password, username). Once signed in, that button shows
+  your username and rating and takes you back to your online lobby.
+- **Forgot your password?** under the sign-in form emails you a reset link. The link opens
+  the game signed in and asks for a new password (typed twice) before anything else; then
+  you are back in your lobby. Each link works once and expires after an hour. **Cancel and
+  sign out** leaves your old password as it was.
 - Pick a **game type**, then **New game**: it shows an **invite link** (and a 6-letter
   code). Send it to your opponent; play starts as soon as they open it and sign in.
   Anyone can also type the code into **Join**.
@@ -100,14 +105,6 @@ game's first name, Five Wells; the rules are the same).
     starts at once and the card offers **Play game N**. Ratings change once, at the end
     of the match.
   - **Casual game · 15+10 · unrated**: a single game that doesn't touch ratings.
-=======
-- Press **Sign in to play online** under the title (or choose the **Online** mode), then sign
-  in or create an account (email, password, username). Once signed in, that button shows
-  your username and rating and takes you back to your online lobby.
-- **New game** creates a game and shows an **invite link** (and a 6-letter code). Send it
-  to your opponent; the game starts as soon as they open it and sign in. Anyone can also
-  type the code into **Join**.
->>>>>>> origin/main
 - Moves appear on both screens live. Games are saved on the server, so you can close the
   tab, reload, or switch devices: the lobby lists your unfinished games under *Your games*.
 - **Resign** (in a ranked match, **Resign game**) ends the game as a loss. In a ranked
@@ -167,6 +164,7 @@ sown/
 │   │   ├── turnClock.ts    Shared: the chess clocks (15+10 casual, 10+5 ranked), time left, timeouts
 │   │   ├── backend.ts      OnlineBackend: accounts, profiles, leaderboard, requests, live updates
 │   │   ├── turnstile.ts    Cloudflare Turnstile: loads the script, runs the "are you human?" check
+│   │   ├── authRedirect.ts Reads what an account email's link (password reset, confirm email) brought back
 │   │   └── config.ts       Reads VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY / VITE_TURNSTILE_SITE_KEY
 │   ├── ai/                 The computer opponent
 │   │   ├── client.ts       requestAiMove(state, level): runs the search in a Worker
@@ -225,16 +223,19 @@ sown/
     │   ├── rankedMatch.test.ts  Ranked matches on the server: next games, sweeps, game 5, conceding
     │   ├── turnClock.test.ts   Chess clocks: charging, increments, late moves, timeout claims
     │   ├── turnstile.test.ts   The human check: tokens, single use, expiry, script loading
+    │   ├── passwordReset.test.ts  Reading email-link results, friendly auth error messages
     │   ├── memoryStore.ts      In-memory GameStore used by the unit tests
     │   ├── memoryRateLimiter.ts  In-memory RateLimiter with a controllable clock
     │   ├── supabase.integration.test.ts  Full online game against a real Supabase stack
     │   ├── security.integration.test.ts  Private invite codes, deleted accounts, bad ids
     │   ├── turnClock.integration.test.ts  Clocks charged and enforced by the real database
-    │   └── rankedMatch.integration.test.ts  A whole ranked match, rated once, on the real stack
+    │   ├── rankedMatch.integration.test.ts  A whole ranked match, rated once, on the real stack
+    │   └── passwordReset.integration.test.ts  Real reset email, single-use link, new password works
     ├── deploy/
     │   └── headers.test.ts     The generated security headers allow exactly what the build uses
     ├── e2e/
-    │   └── online.e2e.mjs      Two browsers play a ranked match through the real UI
+    │   ├── online.e2e.mjs      Two browsers play a ranked match through the real UI
+    │   └── passwordReset.e2e.mjs  Forgot password, real email, new password, through the real UI
     ├── bench.test.ts       Optional match benchmark (BENCH=1)
     ├── ttbench.test.ts     Optional search-speed benchmark (BENCH=1)
     └── helpers.ts          Test helpers to build positions and play games
@@ -441,6 +442,20 @@ arrive are animated. Updates can arrive out of order (reply vs broadcast), so ol
 snapshots are ignored, and if the server refuses a move the board reloads from the
 server's copy. supabase-js is loaded only when Online is chosen.
 
+**Password reset.** Supabase Auth does the security-sensitive part. *Forgot your
+password?* calls `resetPasswordForEmail` with the Turnstile token and this page's address
+(without its query string) as the return address; Supabase emails a one-time link and
+answers the same whether or not the address has an account, so the form can't be used to
+find out who plays here. The link goes to Supabase, which checks it and sends the browser
+back to the game with a short-lived session in the address fragment (`type=recovery`).
+`src/online/authRedirect.ts` spots that before supabase-js loads, so the page opens online
+play at once; supabase-js then turns it into a session and reports `PASSWORD_RECOVERY`.
+While that flag is up the coordinator shows only the *choose a new password* form, and
+`updateUser({ password })` saves it. An expired or reused link comes back as an error in
+the address, which is explained in plain words and then removed from the address bar.
+Supabase limits how often one address can ask (once a minute) and how many emails the
+project sends per hour.
+
 **Sharing the rules engine.** `scripts/build-functions.mjs` bundles `server/functions/game.ts`
 together with `src/core` and supabase-js into one file for Supabase's Deno runtime, so the
 server and the browser run the identical rules.
@@ -469,11 +484,12 @@ modified browser cannot switch them off.
      HSTS (always https), `nosniff`, a strict referrer policy, and a permissions policy
      that turns off camera, microphone, location and payments;
    - long-term caching for the hashed files in `assets/`.
-2. **Cloudflare Turnstile on sign-in and sign-up.** The form shows Cloudflare's "are you
+2. **Cloudflare Turnstile on sign-in, sign-up and password reset emails.** The form shows Cloudflare's "are you
    human?" check (usually invisible work, at most one click). Its one-time token goes to
    Supabase Auth with the request, and Supabase checks it with Cloudflare before creating
    an account or trying a password. That stops scripts from mass-creating accounts (which
-   would flood the leaderboard) and from guessing passwords. Each token works once, so the
+   would flood the leaderboard), from guessing passwords, and from using the reset form
+   to send floods of email. Each token works once, so the
    check restarts after every attempt; the submit button is off until a fresh token is
    held. `src/online/turnstile.ts` loads Cloudflare's script only when the form is shown.
 3. **Per-account rate limits on the game server.** After the sign-in check, the `game`
@@ -502,9 +518,12 @@ Supabase Auth adds its own per-IP limits on sign-ups, sign-ins and emails.
    `https://xxxx.supabase.co`) and the database password you chose.
 2. In Supabase, open *Account > Access Tokens* and create a token for GitHub Actions.
 3. In Supabase *Authentication > URL Configuration*, set **Site URL** to the game's address
-   (`https://pratim99.github.io/Sown/`). Under *Authentication > Sign In / Providers >
-   Email*, either turn off **Confirm email** or set up custom SMTP: Supabase's built-in
-   email sender only allows a few emails per hour and is meant for testing.
+   (`https://sown-7ih.pages.dev`) and add `https://sown-7ih.pages.dev/**` under **Redirect
+   URLs** (password reset and confirmation links may only return to listed addresses).
+   Then set up an email provider (next section): Supabase's built-in sender only
+   delivers to members of your Supabase team, two emails an hour, so password reset
+   emails would not reach players without it. Until it is set up, keep **Confirm email**
+   off under *Authentication > Sign In / Providers > Email*.
 4. In GitHub, *Settings > Secrets and variables > Actions*, add:
    - Variables: `SUPABASE_PROJECT_REF` (the ref), `VITE_SUPABASE_URL`
      (`https://<ref>.supabase.co`), `VITE_SUPABASE_ANON_KEY` (*Project Settings > API Keys*,
@@ -513,6 +532,25 @@ Supabase Auth adds its own per-IP limits on sign-ups, sign-ins and emails.
      Never put the service-role / secret key anywhere in the site or the repository.
 5. Push to `main` (or re-run the *Deploy* workflow). It applies the migrations, deploys
    the `game` function, then builds the site with online play turned on.
+
+**Email provider (needed for password reset).** Supabase sends account emails through any
+SMTP service. [Resend](https://resend.com) is a good fit: its free plan sends 100 emails a
+day (3,000 a month), and Supabase has a ready-made integration. Resend only sends to other
+people's inboxes from a domain you own, so this needs a domain (for example one bought on
+Cloudflare, which can also become the game's address).
+
+1. Sign up at resend.com. Under **Domains > Add domain**, add the domain (a subdomain such
+   as `mail.example.com` keeps it separate) and add the DNS records it lists. On
+   Cloudflare, Resend can add them for you. Wait until the domain shows **Verified**.
+2. Under **API Keys > Create API key**, choose **Sending access** for that domain and copy
+   the key (it is shown once).
+3. In Supabase, *Authentication > Emails > SMTP Settings*, turn on **Enable custom SMTP**:
+   sender email `no-reply@<your domain>`, sender name `Sown`, host `smtp.resend.com`,
+   port `465`, username `resend`, password = the API key. Save.
+4. Supabase then allows 30 emails an hour (*Authentication > Rate Limits*), which is plenty
+   to start; Resend's free plan stops at 100 a day.
+5. Optional: under *Authentication > Emails > Templates*, edit **Reset Password** to say
+   "Sown" (keep the `{{ .ConfirmationURL }}` link).
 
 **Local development.** Needs Docker.
 
@@ -525,9 +563,13 @@ npm run dev
 
 Accounts created locally need no email confirmation. With the stack and `npm run dev` running:
 
-- Online integration test (real database, auth, realtime and server function):
-  `SUPABASE_TEST_URL=http://127.0.0.1:54321 SUPABASE_TEST_ANON_KEY=<key> npx vitest run tests/online`
-- Two-browser end-to-end test through the real UI: `npm run test:e2e`
+- Online integration tests (real database, auth, realtime and server function):
+  `SUPABASE_TEST_URL=http://127.0.0.1:54321 SUPABASE_TEST_ANON_KEY=<key> SUPABASE_TEST_SERVICE_KEY=<secret key>
+  SUPABASE_TEST_MAILPIT_URL=http://127.0.0.1:54324 npx vitest run tests/online`. Emails the
+  local stack sends never leave your machine; they land in its inbox (Mailpit) at
+  http://127.0.0.1:54324, where the password reset tests read them.
+- End-to-end tests through the real UI (a ranked match between two browsers, and a
+  password reset): `npm run test:e2e`
 
 Both also run automatically on every pull request (`.github/workflows/test.yml`), against a
 fresh local Supabase stack. In CI the integration test is required, so it fails instead of
@@ -574,4 +616,4 @@ This is a playtesting build. Ideas for later:
 - Saving and loading games, or sharing a position as text
 - A stronger AI (Monte Carlo tree search or a learned evaluation)
 - Online: matchmaking (play a random opponent of similar rating) and spectating
-- Online: sign in with Google or GitHub, and password reset
+- Online: sign in with Google or GitHub

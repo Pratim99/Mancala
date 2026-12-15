@@ -7,6 +7,7 @@
  * (about 50 KB gzipped) is downloaded only when a player opens online play.
  */
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { authReturnUrl, readAuthRedirect, type AuthRedirect } from './authRedirect';
 import type { OnlineConfig } from './config';
 import type { OnlineMatch } from './match';
 import type { GameErrorCode, GameRequest, GameResponse, OnlineGame, Profile } from './protocol';
@@ -42,6 +43,25 @@ export interface OnlineBackend {
   signIn(email: string, password: string, captchaToken?: string): Promise<void>;
   /** Signs out on this device. */
   signOut(): Promise<void>;
+  /**
+   * Emails a password reset link to `email` (plus the Turnstile token when
+   * bot protection is on). Resolves the same way whether or not an account
+   * uses that address, so nobody can probe which emails are registered.
+   */
+  requestPasswordReset(email: string, captchaToken?: string): Promise<void>;
+  /**
+   * True while the player arrived from a password reset link and has not
+   * chosen a new password yet. The link signs them in; the UI must then ask
+   * for the new password before anything else.
+   */
+  inPasswordRecovery(): boolean;
+  /** Sets a new password for the signed-in player and ends password recovery. */
+  updatePassword(password: string): Promise<void>;
+  /**
+   * The explanation for an email link that failed (expired or already used),
+   * if the page was opened from one. Returned once, then cleared.
+   */
+  takeLinkError(): string | null;
   /** Loads profiles by account id (unknown ids are skipped). */
   profiles(ids: string[]): Promise<Profile[]>;
   /** Changes the signed-in player's username. */
@@ -64,16 +84,27 @@ export interface OnlineBackend {
   watch(gameId: string, onGame: (game: OnlineGame) => void): () => void;
 }
 
-/** Supabase Auth's error code when the Turnstile token is missing, used or invalid. */
-const CAPTCHA_FAILED = 'captcha_failed';
+/** Friendly messages for the Supabase Auth error codes a player can run into. */
+const AUTH_MESSAGES: Record<string, string> = {
+  // The Turnstile token was missing, already used or invalid.
+  captcha_failed: 'The "are you human?" check failed or expired. Please complete it and try again.',
+  // The project's hourly email allowance is used up (very low without a custom email provider),
+  // or this address asked for another email too soon (the server's message then names the wait).
+  over_email_send_rate_limit: 'Too many emails have been sent recently. Please try again later.',
+  // The same address asked for another email within a minute.
+  over_request_rate_limit: 'Too many attempts. Please wait a minute and try again.',
+  // A new password equal to the old one.
+  same_password: 'That is already your password. Please choose a different one.',
+  weak_password: 'That password is too weak. Please use at least 8 characters.',
+};
 
 /** Turns a Supabase auth error into an OnlineError with a friendly message. */
 export function authError(err: { message: string; code?: string } | null): void {
   if (!err) return;
-  if (err.code === CAPTCHA_FAILED) {
-    throw new OnlineError('auth', 'The "are you human?" check failed or expired. Please complete it and try again.');
-  }
-  throw new OnlineError('auth', err.message || 'Sign-in failed.');
+  // "For security purposes, you can only request this after 42 seconds." is already clear.
+  const precise = /after \d+ seconds?/.test(err.message);
+  const friendly = err.code && !precise ? AUTH_MESSAGES[err.code] : undefined;
+  throw new OnlineError('auth', friendly ?? (err.message || 'Sign-in failed.'));
 }
 
 /** Throws an OnlineError for a failed database read. */
@@ -83,11 +114,13 @@ function readError(err: { message: string } | null): void {
 
 /** Creates the Supabase-backed OnlineBackend (loads supabase-js on first use). */
 export async function createSupabaseBackend(config: OnlineConfig): Promise<OnlineBackend> {
+  // Read the email-link result before supabase-js consumes the address.
+  const redirect = typeof location === 'undefined' ? null : readAuthRedirect(location.href);
   const { createClient } = await import('@supabase/supabase-js');
   const client: SupabaseClient = createClient(config.url, config.anonKey, {
     auth: { persistSession: typeof localStorage !== 'undefined', autoRefreshToken: true, detectSessionInUrl: true },
   });
-  const backend = new SupabaseBackend(client, config);
+  const backend = new SupabaseBackend(client, config, redirect);
   await backend.ready;
   return backend;
 }
@@ -104,23 +137,48 @@ class SupabaseBackend implements OnlineBackend {
   private current: AuthUser | null = null;
   private accessToken: string | null = null;
   private readonly listeners = new Set<(user: AuthUser | null) => void>();
+  /** True from a password reset link's sign-in until a new password is saved (or sign-out). */
+  private recovering = false;
+  /** Why the email link this page was opened from failed, until the UI takes it. */
+  private linkError: string | null;
   /** Resolves once the stored session (if any) has been restored. */
   readonly ready: Promise<void>;
 
-  /** Wraps `client`; restores any saved session and follows sign-in changes. */
-  constructor(private readonly client: SupabaseClient, private readonly config: OnlineConfig) {
+  /**
+   * Wraps `client`; restores any saved session and follows sign-in changes.
+   * `redirect` is the email-link result read from the page address: after a
+   * reset link, `ready` waits for supabase-js to confirm the recovery sign-in
+   * (or to fail it), so the first screen shown is already the right one.
+   */
+  constructor(private readonly client: SupabaseClient, private readonly config: OnlineConfig, redirect: AuthRedirect | null) {
+    this.linkError = redirect?.kind === 'error' ? redirect.message : null;
+    const awaitRecovery = redirect?.kind === 'recovery';
     let resolveReady: () => void = () => {};
     this.ready = new Promise((r) => { resolveReady = r; });
-    client.auth.onAuthStateChange((_event, session) => {
+    client.auth.onAuthStateChange((event, session) => {
       const next = session?.user ? { id: session.user.id, email: session.user.email ?? null } : null;
       this.accessToken = session?.access_token ?? null;
-      const changed = next?.id !== this.current?.id;
+      let changed = next?.id !== this.current?.id;
       this.current = next;
+      if (event === 'PASSWORD_RECOVERY') {
+        this.recovering = true;
+        changed = true;
+      } else if (!next) {
+        this.recovering = false;
+      }
       // Private channels authorise with the session token; keep it current.
       void client.realtime.setAuth(this.accessToken);
-      resolveReady();
+      if (!awaitRecovery || event === 'PASSWORD_RECOVERY' || !next) resolveReady();
       if (changed) for (const l of this.listeners) l(next);
     });
+    if (awaitRecovery) {
+      // A reset link whose token supabase-js rejects ends with the saved
+      // session (or none) and no recovery event; don't wait forever.
+      setTimeout(() => {
+        if (!this.recovering) this.linkError ??= 'That reset link did not work. Please ask for a new one.';
+        resolveReady();
+      }, 10_000);
+    }
   }
 
   /** Returns the signed-in user. */
@@ -142,7 +200,7 @@ class SupabaseBackend implements OnlineBackend {
       options: {
         data: { username },
         captchaToken,
-        emailRedirectTo: typeof location === 'undefined' ? undefined : location.href.split('?')[0],
+        emailRedirectTo: typeof location === 'undefined' ? undefined : authReturnUrl(location.href),
       },
     });
     authError(error);
@@ -158,7 +216,35 @@ class SupabaseBackend implements OnlineBackend {
   /** Signs out locally. */
   async signOut(): Promise<void> {
     const { error } = await this.client.auth.signOut({ scope: 'local' });
+    this.recovering = false;
     authError(error);
+  }
+
+  /** Asks Supabase to email a reset link that returns to this page. */
+  async requestPasswordReset(email: string, captchaToken?: string): Promise<void> {
+    const redirectTo = typeof location === 'undefined' ? undefined : authReturnUrl(location.href);
+    const { error } = await this.client.auth.resetPasswordForEmail(email, { redirectTo, captchaToken });
+    authError(error);
+  }
+
+  /** Reports whether a reset link's sign-in still needs its new password. */
+  inPasswordRecovery(): boolean {
+    return this.recovering && this.current !== null;
+  }
+
+  /** Saves the new password on the account (the reset link's session authorises it). */
+  async updatePassword(password: string): Promise<void> {
+    if (!this.current) throw new OnlineError('auth', 'Your reset link has expired. Please ask for a new one.');
+    const { error } = await this.client.auth.updateUser({ password });
+    authError(error);
+    this.recovering = false;
+  }
+
+  /** Hands over the failed-link explanation once. */
+  takeLinkError(): string | null {
+    const message = this.linkError;
+    this.linkError = null;
+    return message;
   }
 
   /** Reads profiles by id. */
