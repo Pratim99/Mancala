@@ -1,7 +1,7 @@
 {
-  "name": "five-wells",
+  "name": "sown",
   "version": "1.0.0",
-  "description": "Five Wells: a two-player abstract strategy game, playable in the browser and online",
+  "description": "Sown: a two-player abstract strategy game, playable in the browser and online",
   "scripts": {
     "dev": "vite",
     "build": "tsc -p . && vite build",

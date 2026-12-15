@@ -1,5 +1,5 @@
 /**
- * FastBoard: a mutable, typed-array mirror of the Five Wells rules used only
+ * FastBoard: a mutable, typed-array mirror of the Sown rules used only
  * inside the AI search.
  *
  * The public rules engine (src/core) is pure and allocates a fresh GameState

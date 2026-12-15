@@ -19,7 +19,7 @@ const pageErrors = [];
 /** Opens a fresh browser context (separate storage = separate account) using the flat board. */
 async function newPlayer(name) {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 860 } });
-  await ctx.addInitScript(() => localStorage.setItem('five-wells.board', 'flat'));
+  await ctx.addInitScript(() => localStorage.setItem('sown.board', 'flat'));
   const page = await ctx.newPage();
   page.on('pageerror', (e) => pageErrors.push(`${name}: ${e.message}`));
   page.on('console', (m) => { if (m.type() === 'error') pageErrors.push(`${name}: ${m.text()}`); });

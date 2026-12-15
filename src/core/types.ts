@@ -1,5 +1,5 @@
 /**
- * Shared types for the Five Wells rules engine.
+ * Shared types for the Sown rules engine.
  *
  * Coordinates: the board is a 10 x 10 grid. Row 0 is the TOP of the screen and
  * column 0 is the LEFT. The outer ring (row/col 0 or 9) is the entry ring; the
@@ -79,7 +79,7 @@ export interface RuleConfig {
   extraRounds: number;
 }
 
-/** The official rules from the Five Wells rulebook. */
+/** The official rules from the Sown rulebook. */
 export const DEFAULT_RULES: RuleConfig = {
   beadsPerPlayer: 28,
   wellsToWin: 5,

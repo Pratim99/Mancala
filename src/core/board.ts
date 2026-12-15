@@ -1,5 +1,5 @@
 /**
- * Board geometry for Five Wells: which cells are ring vs field, where the
+ * Board geometry for Sown: which cells are ring vs field, where the
  * wells are, the 8 directions, and helpers for naming cells.
  * Pure functions and constants only; no game state lives here.
  */

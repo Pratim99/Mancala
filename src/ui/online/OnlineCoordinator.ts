@@ -16,6 +16,7 @@ import { PLAYER_NAMES, type Move, type Player } from '../../core';
 import { OnlineError, createSupabaseBackend, type AuthUser, type OnlineBackend } from '../../online/backend';
 import type { OnlineConfig } from '../../online/config';
 import { isNewer, normalizeCode, sideOf, type GameRequest, type OnlineGame, type Profile } from '../../online/protocol';
+import { readSaved, writeSaved } from '../storage';
 import { OnlineView, describeEnd, type OnlineActions } from './OnlineView';
 
 /** The local player's place in the online game on the board. */
@@ -40,8 +41,8 @@ export interface OnlineBoard {
   showResult(title: string, detail: string): void;
 }
 
-/** localStorage key remembering the game on screen, so a reload returns to it. */
-const CURRENT_GAME_KEY = 'five-wells.online.game';
+/** Saved-preference name remembering the game on screen, so a reload returns to it (see ../storage). */
+const CURRENT_GAME_KEY = 'online.game';
 
 /** Players shown on the leaderboard. */
 const LEADERBOARD_SIZE = 10;
@@ -391,19 +392,10 @@ function inviteUrl(code: string): string {
 
 /** Reads the remembered current game id. */
 function readCurrentGame(): string | null {
-  try {
-    return localStorage.getItem(CURRENT_GAME_KEY);
-  } catch {
-    return null;
-  }
+  return readSaved(CURRENT_GAME_KEY);
 }
 
 /** Remembers (or forgets, with null) the current game id. */
 function saveCurrentGame(id: string | null): void {
-  try {
-    if (id) localStorage.setItem(CURRENT_GAME_KEY, id);
-    else localStorage.removeItem(CURRENT_GAME_KEY);
-  } catch {
-    /* storage may be disabled; a reload then returns to the lobby */
-  }
+  writeSaved(CURRENT_GAME_KEY, id || null);
 }

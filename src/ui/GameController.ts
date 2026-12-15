@@ -23,6 +23,7 @@ import { formatPass, formatSow, formatTurn, resultText } from './notation';
 import { Panel } from './Panel';
 import { OnlineCoordinator, type OnlineBoard, type OnlineSeat } from './online/OnlineCoordinator';
 import { DEFAULT_SETTINGS, isComputer, type Settings } from './settings';
+import { readSaved, writeSaved } from './storage';
 
 /** One completed turn, as recorded for the log and the last-move marks. */
 interface TurnRecord {
@@ -44,8 +45,8 @@ export interface ControllerHosts {
 /** Minimum time the computer appears to think before moving, so moves are followable. */
 const AI_MIN_DELAY_MS = 380;
 
-/** localStorage key for remembering the chosen mode. */
-const SETTINGS_KEY = 'five-wells.settings';
+/** Saved-preference name for remembering the chosen mode (see ./storage). */
+const SETTINGS_KEY = 'settings';
 
 /** Coordinates the board, panel, rules engine and AI for one browser session. */
 export class GameController implements OnlineBoard {
@@ -530,7 +531,7 @@ export class GameController implements OnlineBoard {
 /** Reads saved settings from localStorage, falling back to the defaults. */
 function loadSettings(): Settings {
   try {
-    const raw = localStorage.getItem(SETTINGS_KEY);
+    const raw = readSaved(SETTINGS_KEY);
     if (!raw) return DEFAULT_SETTINGS;
     const s = JSON.parse(raw) as Partial<Settings>;
     return {
@@ -545,9 +546,5 @@ function loadSettings(): Settings {
 
 /** Saves settings to localStorage (ignored if storage is unavailable). */
 function saveSettings(s: Settings): void {
-  try {
-    localStorage.setItem(SETTINGS_KEY, JSON.stringify(s));
-  } catch {
-    /* storage may be disabled; settings then last for the session only */
-  }
+  writeSaved(SETTINGS_KEY, JSON.stringify(s));
 }
