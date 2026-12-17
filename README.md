@@ -196,7 +196,7 @@ sown/
 │   │   ├── notation.ts     Move-log text and status strings
 │   │   ├── settings.ts     Mode, side and level settings
 │   │   ├── storage.ts      Saved preferences in localStorage, carrying over pre-rename keys
-│   │   ├── Wordmark.ts     The gold SVG wordmark at the top of the panel
+│   │   ├── Wordmark.ts     Logomark and name shown in the top bar
 │   │   ├── dom.ts          Small typed DOM and SVG helpers
 │   │   ├── online/         The online cards
 │   │   │   ├── OnlineCoordinator.ts  Sign-in, lobby, live game, ordered move sending
@@ -366,17 +366,22 @@ context, it falls back to the flat board and says so in the toolbar.
 - *Animation:* a placed bead drops in with a small bounce. A sow lifts the beads out of
   the origin cup, then the "hand" hops cell to cell, dropping one bead into each.
 
-**Styling.** The panel, toolbar and end banner use Tailwind CSS v4 utilities, with the
-game's palette (walnut, royal, gold, crimson, emerald) defined once as theme colours in
-`styles/main.css`. Small animations use Motion's `animateMini` (Web Animations API):
+**Styling.** The interface around the board is a modern dark UI: a sticky top bar,
+flat near-black cards with hairline borders, one typeface (Inter, self-hosted through
+`@fontsource-variable/inter` so the CSP's `font-src 'self'` still holds) and gold as the
+only accent. The board itself keeps its walnut, felt and gold artwork. The top bar, panel,
+toolbar, end banner and online cards use Tailwind CSS v4 utilities, with the palette
+defined once as theme colours in `styles/main.css`. Repeated widgets (`card`, `btn`,
+`btn-gold`, `btn-ghost`, `seg` segmented controls, `input`, `select`, `field-label`) are
+defined there once, so every screen shares the same shapes. Small animations use Motion's `animateMini` (Web Animations API):
 captured wells pop in the score card, the status line fades to new text, new log lines
 slide in, the end banner springs in, and the 3D board cross-fades over the flat one.
 Everything respects the system "reduce motion" setting.
 
 **Name and wordmark.** The game's name, tagline and localStorage prefix live in
-`src/brand.ts`, so a rename touches one file. The panel's title is an SVG wordmark
-(`ui/Wordmark.ts`): the name in the serif typeface with a brushed-gold gradient, over a
-trail of gold beads that shrink as they go, like a stack being sown. Saved preferences
+`src/brand.ts`, so a rename touches one file. The top bar shows the wordmark
+(`ui/Wordmark.ts`): a small logomark (a blue felt cup in a gold ring holding one bead,
+as on the entry ring) beside the name set in the UI typeface. Saved preferences
 (mode, board style, current online game) are stored under `sown.*` keys by `ui/storage.ts`;
 values a player saved under the old `five-wells.*` keys are moved over the first time they
 are read, so nobody loses their settings after the rename.

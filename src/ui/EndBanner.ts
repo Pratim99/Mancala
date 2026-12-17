@@ -1,8 +1,8 @@
 /**
  * End-of-game banner: a modal card over the board naming the winner and the
  * reason (wells, squares, beads or draw), with "Play again" and a button to
- * dismiss it and study the final position. Styled with Tailwind; it springs
- * in with Motion (or simply appears when reduced motion is requested).
+ * dismiss it and study the final position. A frosted card over a blurred
+ * board, styled with Tailwind; it springs in with Motion (or simply appears when reduced motion is requested).
  */
 import { animateEl } from './board/motion';
 import { htmlEl } from './dom';
@@ -18,9 +18,9 @@ export class EndBanner {
   constructor(container: HTMLElement, onPlayAgain: () => void) {
     this.title = htmlEl('h2', {
       id: 'end-title',
-      class: 'my-1.5 font-serif text-3xl tracking-[0.06em] text-gold-hi [font-variant:small-caps]',
+      class: 'mt-4 mb-2 text-2xl font-semibold tracking-[-0.01em] text-ink',
     });
-    this.detail = htmlEl('p', { class: 'mb-4 leading-relaxed text-[#dfe5fb]' });
+    this.detail = htmlEl('p', { class: 'mb-6 text-[0.95rem] leading-relaxed text-ink-dim' });
     const again = htmlEl('button', { type: 'button', class: 'btn btn-gold flex-1' }, ['Play again']);
     const view = htmlEl('button', { type: 'button', class: 'btn flex-1' }, ['View board']);
     again.addEventListener('click', () => {
@@ -29,16 +29,19 @@ export class EndBanner {
     });
     view.addEventListener('click', () => this.hide());
     this.card = htmlEl('div', {
-      class: 'w-[min(84%,420px)] rounded-2xl border-2 border-dashed border-gold-hi/75 bg-gradient-to-b from-royal/95 to-royal-deep/95 '
-        + 'px-6 pt-5 pb-5 text-center shadow-[0_20px_50px_rgb(0_0_0/0.65)] outline outline-1 outline-offset-[5px] outline-gold-hi/35',
+      class: 'w-[min(86%,400px)] rounded-3xl border border-white/10 bg-surface/90 p-6 text-center '
+        + 'shadow-[0_30px_80px_-20px_rgb(0_0_0/0.8)] backdrop-blur-xl',
     }, [
-      htmlEl('div', { class: 'text-2xl leading-none text-gold-hi', 'aria-hidden': 'true' }, ['❦']),
+      htmlEl('div', {
+        class: 'mx-auto grid size-12 place-items-center rounded-2xl bg-gold/15 ring-1 ring-gold/30',
+        'aria-hidden': 'true',
+      }, [htmlEl('span', { class: 'size-4 rounded-full bg-gold shadow-[0_0_16px_rgb(226_182_90/0.8)]' })]),
       this.title,
       this.detail,
-      htmlEl('div', { class: 'flex gap-2.5' }, [again, view]),
+      htmlEl('div', { class: 'flex gap-3' }, [again, view]),
     ]);
     this.root = htmlEl('div', {
-      class: 'absolute inset-0 z-10 grid place-items-center rounded-[3%] bg-[radial-gradient(circle,rgb(8_5_3/0.45),rgb(8_5_3/0.78))]',
+      class: 'absolute inset-0 z-10 grid place-items-center rounded-[3%] bg-black/45 backdrop-blur-[3px]',
       role: 'dialog',
       'aria-labelledby': 'end-title',
       hidden: '',

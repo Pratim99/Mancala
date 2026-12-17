@@ -101,12 +101,12 @@ const CAPTCHA_NOTES: Record<CaptchaStatus, string | null> = {
 /** Tone of the one-line message under the card's content. */
 export type MessageTone = 'info' | 'error';
 
-/** Shared Tailwind classes. */
-const LABEL = 'flex flex-col gap-1 text-xs uppercase tracking-wider text-ink-faint';
-const INPUT = 'rounded-md border border-gold/40 bg-walnut-900 px-2 py-1.5 text-sm normal-case tracking-normal text-ink '
-  + 'placeholder:text-ink-faint focus-visible:outline-2 focus-visible:outline-gold-hi';
-const HEADING = 'mb-2 font-serif text-base tracking-[0.08em] text-gold [font-variant:small-caps]';
-const LINK = 'text-sm text-gold underline-offset-2 hover:underline';
+/** Shared component classes (defined once in styles/main.css, so online screens match the panel). */
+const LABEL = 'field-label';
+const INPUT = 'input';
+const SELECT = 'select';
+const HEADING = 'card-title';
+const LINK = 'link';
 
 /** Google's "G" mark (fill, path), from Google's sign-in branding guidelines. */
 const GOOGLE_MARK: [string, string][] = [
@@ -148,7 +148,7 @@ export class OnlineView {
 
   /** Shows a short "please wait" line, e.g. while connecting. */
   showLoading(text: string): void {
-    this.setBody([htmlEl('p', { class: 'animate-pulse text-sm italic text-ink-dim' }, [text])]);
+    this.setBody([htmlEl('p', { class: 'animate-pulse text-sm text-ink-dim' }, [text])]);
   }
 
   /**
@@ -203,7 +203,7 @@ export class OnlineView {
       else this.actions.signIn(email.value.trim(), password.value);
     });
     const intro = hint ?? 'Sign in to play other people, keep your record and climb the leaderboard.';
-    const googleRow = google ? [this.googleButton(), htmlEl('p', { class: 'text-center text-xs uppercase tracking-wider text-ink-faint' }, ['or'])] : [];
+    const googleRow = google ? [this.googleButton(), htmlEl('p', { class: 'text-center text-xs text-ink-faint' }, ['or'])] : [];
     this.setBody([htmlEl('p', { class: 'text-sm text-ink-dim' }, [intro]), ...googleRow, form]);
     this.authSubmit = submit;
     this.captchaNote = note;
@@ -317,15 +317,15 @@ export class OnlineView {
   showLobby(model: LobbyModel): void {
     const p = model.profile;
     const who = htmlEl('div', { class: 'flex items-baseline justify-between gap-2' }, [
-      htmlEl('span', { class: 'font-serif text-lg text-ink' }, [p?.username ?? '…']),
+      htmlEl('span', { class: 'text-lg font-semibold text-ink' }, [p?.username ?? '…']),
       htmlEl('span', { class: 'text-sm text-ink-dim tabular-nums' }, [p ? `Rating ${p.rating} · ${record(p)}` : '']),
     ]);
 
-    const side = htmlEl('select', { name: 'side', class: INPUT }, [
+    const side = htmlEl('select', { name: 'side', class: SELECT }, [
       htmlEl('option', { value: '0' }, ['Dark (moves first)']),
       htmlEl('option', { value: '1' }, ['Light']),
     ]);
-    const mode = htmlEl('select', { name: 'mode', class: INPUT }, [
+    const mode = htmlEl('select', { name: 'mode', class: SELECT }, [
       htmlEl('option', { value: 'ranked' }, [`Ranked match · best of ${MATCH_GAMES} · ${describeTimeControl(TIME_CONTROLS.ranked)}`]),
       htmlEl('option', { value: 'casual' }, [`Casual game · ${describeTimeControl(TIME_CONTROLS.casual)} · unrated`]),
     ]);
@@ -353,7 +353,7 @@ export class OnlineView {
       htmlEl('div', { class: 'grid grid-cols-[1fr_auto] items-end gap-2' }, [htmlEl('label', { class: LABEL }, ['You play (first game)', side]), create]),
       joinForm,
       ...(games.length ? [htmlEl('div', { class: 'flex flex-col gap-1.5' }, [
-        htmlEl('h3', { class: 'text-xs uppercase tracking-wider text-ink-faint' }, ['Your games']), ...games,
+        htmlEl('h3', { class: 'text-xs font-medium text-ink-faint' }, ['Your games']), ...games,
       ])] : []),
       signOut,
     ]);
@@ -375,7 +375,7 @@ export class OnlineView {
       const profile = players[p];
       const name = profile?.username ?? (game[p === 0 ? 'dark' : 'light'] ? '…' : 'Open seat');
       const delta = game.rating_delta ? game.rating_delta[p] : null;
-      const clock = htmlEl('span', { class: 'font-serif text-lg tabular-nums text-ink-dim', 'data-clock': PLAYER_NAMES[p] }, [formatClock(game.clock_ms[p])]);
+      const clock = htmlEl('span', { class: 'text-lg font-semibold tabular-nums text-ink-dim', 'data-clock': PLAYER_NAMES[p] }, [formatClock(game.clock_ms[p])]);
       clocks.push(clock);
       return htmlEl('div', { class: 'flex flex-col' }, [
         htmlEl('span', { class: 'flex items-center gap-1.5' }, [
@@ -467,7 +467,7 @@ export class OnlineView {
   showLeaderboard(top: Profile[], meId: string | null): void {
     clearChildren(this.board);
     if (top.length === 0) {
-      this.board.append(htmlEl('li', { class: 'italic text-ink-faint' }, ['No ranked games yet. Be the first!']));
+      this.board.append(htmlEl('li', { class: 'text-ink-faint' }, ['No ranked games yet. Be the first!']));
       return;
     }
     top.forEach((p, i) => {
@@ -615,13 +615,13 @@ export function describeMatchEnd(model: MatchModel): string {
 /** The card's first line: the kind of game, and for a ranked game its number and the match score. */
 function gameHeading(model: GameModel): HTMLElement {
   const { game, match } = model;
-  const line = 'text-xs uppercase tracking-wider text-ink-faint';
+  const line = 'text-xs font-medium text-ink-faint';
   if (game.mode !== 'ranked') {
     return htmlEl('p', { class: line }, [`Casual game · ${describeTimeControl(TIME_CONTROLS.casual)} · unrated`]);
   }
   const which = game.match_game ? ` · game ${game.match_game} of ${MATCH_GAMES}` : ` · best of ${MATCH_GAMES}`;
   return htmlEl('div', { class: 'flex flex-col gap-0.5' }, [
     htmlEl('p', { class: line }, [`Ranked match${which} · ${describeTimeControl(TIME_CONTROLS.ranked)}`]),
-    ...(match ? [htmlEl('p', { class: 'font-serif text-base text-ink tabular-nums', 'data-score': '' }, [describeScore(match)])] : []),
+    ...(match ? [htmlEl('p', { class: 'text-base font-semibold text-ink tabular-nums', 'data-score': '' }, [describeScore(match)])] : []),
   ]);
 }
