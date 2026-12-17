@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest';
 import { authReturnUrl, readAuthRedirect, withoutAuthParams } from '../../src/online/authRedirect';
 import { OnlineError, authError } from '../../src/online/backend';
 
-const PAGE = 'https://sown-7ih.pages.dev/';
+const PAGE = 'https://wellssown.com/';
 
 describe('readAuthRedirect', () => {
   it('returns null for an ordinary page address', () => {
