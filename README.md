@@ -15,7 +15,7 @@ glossy and cast shadows into the cups, and sowing is animated like a hand droppi
 bead per cup. A lighter **Simple** (flat SVG) board is one click away, and is used
 automatically where 3D isn't available.
 
-**Play it now:** https://pratim99.github.io/Sown/
+**Play it now:** https://sown-7ih.pages.dev
 
 ## Quick start
 
@@ -44,6 +44,14 @@ deploys on every push to `main`. It deploys to **Cloudflare Pages** once Cloudfl
 up, and to GitHub Pages until then (and, once configured, it also updates the online
 backend; see [Online play: setup](#online-play-setup) and [Cloudflare: setup](#cloudflare-setup)). It must be served over http, not opened from disk,
 because the computer opponent runs in a module Web Worker.
+
+**The old GitHub Pages address.** The game used to live at `https://pratim99.github.io/Sown/`.
+Once it deploys to Cloudflare, each deploy replaces that copy with a small "Sown has moved"
+page (`deploy/redirectPage.ts`, written by `scripts/build-redirect.mjs`) instead of an
+outdated game. It forwards to the Cloudflare address at once and keeps the query string and
+fragment, so old bookmarks, invite links (`?game=CODE`) and links in emails sent before
+the move all still work; it is also served for every other old path, tells search engines
+the new address, and works without JavaScript.
 
 ## The rules in one minute
 
@@ -138,9 +146,11 @@ sown/
 ├── vite.config.ts          Build: Tailwind plugin, worker format, relative base path
 ├── .env.example            Online settings for local development (copy to .env.local)
 ├── deploy/
-│   └── headers.ts          Security headers (CSP and others) written to dist/_headers at build
+│   ├── headers.ts          Security headers (CSP and others) written to dist/_headers at build
+│   └── redirectPage.ts     The "Sown has moved" page that replaces the old GitHub Pages copy
 ├── scripts/
-│   └── build-functions.mjs Bundles server/functions/*.ts into supabase/functions/*/index.js
+│   ├── build-functions.mjs Bundles server/functions/*.ts into supabase/functions/*/index.js
+│   └── build-redirect.mjs  Writes the redirect site for the old GitHub Pages address
 ├── server/                 Online play, server side (runs as a Supabase Edge Function)
 │   ├── game/
 │   │   ├── service.ts      Create / join / move / resign / cancel, checked by the rules engine and the clock
@@ -239,11 +249,13 @@ sown/
     │   ├── passwordReset.integration.test.ts  Real reset email, single-use link, new password works
     │   └── googleSignIn.integration.test.ts   Google is offered, the redirect to Google, choosing a username
     ├── deploy/
-    │   └── headers.test.ts     The generated security headers allow exactly what the build uses
+    │   ├── headers.test.ts     The generated security headers allow exactly what the build uses
+    │   └── redirectPage.test.ts  The redirect page: https only, escaping, fallbacks
     ├── e2e/
     │   ├── online.e2e.mjs      Two browsers play a ranked match through the real UI
     │   ├── passwordReset.e2e.mjs  Forgot password, real email, new password, through the real UI
-    │   └── googleSignIn.e2e.mjs   Google button up to Google's door; a Google account picks its username
+    │   ├── googleSignIn.e2e.mjs   Google button up to Google's door; a Google account picks its username
+    │   └── redirect.e2e.mjs       Old GitHub Pages links land on the new address, query and fragment kept
     ├── bench.test.ts       Optional match benchmark (BENCH=1)
     ├── ttbench.test.ts     Optional search-speed benchmark (BENCH=1)
     └── helpers.ts          Test helpers to build positions and play games
@@ -634,8 +646,8 @@ One-time steps for the repository owner. Until steps 4 and 5 are done the site k
 deploying to GitHub Pages, and until steps 1 to 3 are done sign-in has no human check.
 
 1. Create a free Cloudflare account. In the dashboard open **Turnstile > Add widget**:
-   name it "Sown", add the hostnames the game is served from (`sown.pages.dev`,
-   `pratim99.github.io`, `localhost` for development, and any custom domain), choose
+   name it "Sown", add the hostnames the game is served from (`sown-7ih.pages.dev`,
+   `localhost` for development, and any custom domain), choose
    **Managed** mode, and create it. Note the **site key** and the **secret key**.
 2. In Supabase, open *Authentication > Attack Protection* (Bot and Abuse Protection), turn
    on **Enable CAPTCHA protection**, choose **Turnstile**, paste the **secret key** and save.
