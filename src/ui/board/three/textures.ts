@@ -53,7 +53,7 @@ export interface RingTextures {
 }
 
 /** Ring palette: deep royal-blue lacquer and the gold of the inlay. */
-const LACQUER = [14, 24, 92];
+const LACQUER = [9, 16, 66];
 const GOLD = '#e2b45a';
 const GOLD_SHADE = '#9c7126';
 
