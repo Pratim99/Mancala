@@ -18,6 +18,10 @@
  *
  * Build:  gcc -O3 -march=native -pthread -o sown_train sown_train.c -lm
  * Train:  sown_train train <games> <checkpointEvery> <threads> <outDir> [lr lrEnd lambda epsilon seed [resume.json]]
+ * Recipe 2: sown_train train2 <games> <every> <threads> <outDir> lr lrEnd lambda epsilon seed
+ *             <resume.json|-> <init.json|-> <lookahead 1|2> <beam> <pClassic>
+ *         The learner looks two turns ahead and plays a share pClassic of its
+ *         games against today's hand-tuned evaluation (same look-ahead).
  *         With resume.json (a checkpoint), training continues from its
  *         weights and game count, so a long run can be stopped and restarted.
  *
@@ -422,6 +426,113 @@ static void random_opening(Board *f, int turns, int *moves, uint64_t *rng) {
   }
 }
 
+
+/* ---------- Hand-tuned evaluation (mirror of src/ai/evaluate.ts, threats on) ---------- */
+
+#define WIN_SCORE 10000000.0
+
+/** Mirrors terminalScore: decisive score of a finished game from me's view (faster wins higher). */
+static double terminal_score(const Board *f, int me) {
+  if (f->winner == DRAW) return 0;
+  return f->winner == me ? WIN_SCORE - f->turnsPlayed : -WIN_SCORE + f->turnsPlayed;
+}
+
+/** Mirrors evaluate(f, me, true): today's hand-tuned evaluation, from player me's view. */
+static double classic_eval(const Board *f, int me) {
+  if (f->winner != NO_RESULT) return terminal_score(f, me);
+  double v = (f->sq[0] - f->sq[1]) * 1000.0 + (f->wells[0] - f->wells[1]) * 2900.0;
+  if (f->wells[0] >= WELLS_TO_WIN - 1) v += 2500;
+  if (f->wells[1] >= WELLS_TO_WIN - 1) v -= 2500;
+  for (int i = 0; i < 64; i++) {
+    int c = FIELD_CELLS[i];
+    int a = f->b[0][c], d = f->b[1][c], well = WELL[c];
+    if (a != d) {
+      int margin = a > d ? a - d : d - a;
+      double bonus = CENTER_W[c] * 20.0;
+      if (margin >= 2) bonus += well ? 400 : 120;
+      v += a > d ? bonus : -bonus;
+    } else if (well && a > 0 && f->last[c] >= 0) {
+      double bonus = CENTER_W[c] * 20.0;
+      v += f->last[c] == 0 ? bonus : -bonus;
+    } else {
+      v += (nb_sum(f, 0, c) - nb_sum(f, 1, c)) * (well ? 75.0 : 25.0);
+    }
+  }
+  int t = f->toMove, gain = best_well_gain(f, t);
+  double tv = f->wells[t] + gain >= WELLS_TO_WIN ? 60000.0 : gain * 1800.0;
+  v += t == 1 ? -tv : tv;
+  return me == 0 ? v : -v;
+}
+
+/** Learned evaluation from player me's view in logit units (finished games: +-1e9, draw 0). */
+static double learned_eval(const Board *f, int me, const double *w) {
+  if (f->winner != NO_RESULT) return f->winner == DRAW ? 0 : f->winner == me ? 1e9 : -1e9;
+  double phi[FEATURE_COUNT];
+  extract_features(f, phi);
+  double v = dot(w, phi);
+  return me == 0 ? v : -v;
+}
+
+/** Scores a position for player me: with weights w (learned) or, if w is NULL, the hand-tuned evaluation. */
+static inline double eval_for(const Board *f, int me, const double *w) {
+  return w ? learned_eval(f, me, w) : classic_eval(f, me);
+}
+
+/**
+ * Two-turn look-ahead (like the Medium level): score every own turn one turn
+ * ahead, take an immediate win, then for the best `beam` turns search every
+ * opponent reply (alpha-beta: stop as soon as a reply refutes the turn) and
+ * play the turn whose worst reply is best. Leaves are scored with w (NULL =
+ * hand-tuned). Ties at depth 1 are broken at random. beam = 0 means one turn
+ * of look-ahead only (the best depth-1 score).
+ */
+static int search2_turn(const Board *f, const double *w, int beam, int *moves, int *replies, uint64_t *rng) {
+  int me = f->toMove;
+  Board tmp = *f;
+  int n = gen_turns(&tmp, moves);
+  static __thread double sc[MAX_TURNS];
+  static __thread int order[MAX_TURNS];
+  for (int i = 0; i < n; i++) {
+    Board g = *f;
+    apply_turn(&g, moves[i]);
+    sc[i] = eval_for(&g, me, w) + rnd(rng) * 1e-9; /* tiny noise = random tie-break */
+    if (g.winner == me) return moves[i];
+    order[i] = i;
+  }
+  int k = beam < n ? beam : n;
+  if (k <= 0) { /* one turn of look-ahead only */
+    int bi = 0;
+    for (int i = 1; i < n; i++) if (sc[i] > sc[bi]) bi = i;
+    return moves[bi];
+  }
+  for (int j = 0; j < k; j++) { /* partial selection sort: best k first */
+    int bi = j;
+    for (int i = j + 1; i < n; i++) if (sc[order[i]] > sc[order[bi]]) bi = i;
+    int t = order[j]; order[j] = order[bi]; order[bi] = t;
+  }
+  double alpha = -INFINITY;
+  int bestCode = moves[order[0]];
+  for (int j = 0; j < k; j++) {
+    Board g = *f;
+    apply_turn(&g, moves[order[j]]);
+    double v;
+    if (g.winner != NO_RESULT) v = eval_for(&g, me, w);
+    else {
+      int opp = g.toMove, m = gen_turns(&g, replies);
+      double worst = INFINITY;
+      for (int r = 0; r < m; r++) {
+        Board h = g;
+        apply_turn(&h, replies[r]);
+        double x = -eval_for(&h, opp, w); /* my view */
+        if (x < worst) { worst = x; if (worst <= alpha) break; }
+      }
+      v = worst;
+    }
+    if (v > alpha) { alpha = v; bestCode = moves[order[j]]; }
+  }
+  return bestCode;
+}
+
 /* ---------- Training ---------- */
 
 typedef struct {
@@ -430,11 +541,16 @@ typedef struct {
   const char *out;
   double lr, lrEnd, lambda, epsilon;
   uint64_t seed;
+  /* Recipe 2 ("train2") only: */
+  int lookahead;     /* 1 = one turn ahead (recipe 1), 2 = two turns with a beam */
+  int beam;          /* own turns searched to two turns */
+  double pClassic;   /* share of games played against today's hand-tuned bot */
 } Config;
 
 static Config cfg;
 static double W[FEATURE_COUNT];           /* shared weights (Hogwild SGD) */
 static long st_games, st_dark, st_light, st_turns; /* updated with __atomic builtins */
+static long st_vsGames, st_vsPoints2; /* games vs the hand-tuned bot, and the learner's points x2 in them */
 
 /** Logistic function. */
 static inline double sigmoid(double x) { return 1.0 / (1.0 + exp(-x)); }
@@ -471,12 +587,60 @@ static double train_game(double lr, int *moves, uint64_t *rng, double (*states)[
   return outcome;
 }
 
+
+/**
+ * Recipe 2: one game where the learner (shared weights W) looks two turns
+ * ahead, against either itself or, with probability pClassic, today's
+ * hand-tuned evaluation with the same look-ahead. Only the learner's own
+ * positions are recorded; the TD(lambda) update is the same as recipe 1,
+ * with the outcome seen from the side the learner played. Returns the
+ * outcome for Dark.
+ */
+static double train_game2(double lr, int *moves, int *replies, uint64_t *rng, double (*states)[FEATURE_COUNT],
+                          int *turnsOut) {
+  Board f;
+  new_game(&f);
+  random_opening(&f, (int)(rnd(rng) * 4), moves, rng);
+  int vsClassic = rnd(rng) < cfg.pClassic;
+  int learnerSide = rnd(rng) < 0.5 ? 0 : 1; /* only matters vs the hand-tuned bot */
+  int n = 0;
+  while (f.winner == NO_RESULT) {
+    int learnerMoves = !vsClassic || f.toMove == learnerSide;
+    if (learnerMoves && rnd(rng) < cfg.epsilon) {
+      int m = gen_turns(&f, moves);
+      apply_turn(&f, moves[(int)(rnd(rng) * m)]);
+      continue;
+    }
+    const double *w = learnerMoves ? W : NULL;
+    int code = search2_turn(&f, w, cfg.lookahead >= 2 ? cfg.beam : 0, moves, replies, rng);
+    apply_turn(&f, code);
+    if (learnerMoves && f.winner == NO_RESULT) extract_features(&f, states[n++]);
+  }
+  double outcome = f.winner == DRAW ? 0.5 : f.winner == 0 ? 1 : 0;
+  if (vsClassic) {
+    double pts = learnerSide == 0 ? outcome : 1 - outcome;
+    __atomic_add_fetch(&st_vsGames, 1, __ATOMIC_RELAXED);
+    __atomic_add_fetch(&st_vsPoints2, (long)(pts * 2), __ATOMIC_RELAXED);
+  }
+  double p[TURN_LIMIT + 8];
+  for (int t = 0; t < n; t++) p[t] = sigmoid(dot(W, states[t]));
+  double target = outcome;
+  for (int t = n - 1; t >= 0; t--) {
+    double err = target - p[t];
+    for (int i = 0; i < FEATURE_COUNT; i++) W[i] += lr * err * states[t][i];
+    target = (1 - cfg.lambda) * p[t] + cfg.lambda * target;
+  }
+  *turnsOut = f.turnsPlayed;
+  return outcome;
+}
+
 /** Worker thread: plays training games until the shared counter reaches the target. */
 static void *worker(void *arg) {
   long id = (long)arg;
   uint64_t rng = cfg.seed * 0x9E3779B97F4A7C15ULL + (uint64_t)(id + 1) * 0xD1B54A32D192ED03ULL;
   if (!rng) rng = 1;
   int *moves = malloc(sizeof(int) * MAX_TURNS);
+  int *replies = malloc(sizeof(int) * MAX_TURNS);
   double (*states)[FEATURE_COUNT] = malloc(sizeof(double) * FEATURE_COUNT * (TURN_LIMIT + 8));
   for (;;) {
     long done = __atomic_load_n(&st_games, __ATOMIC_RELAXED);
@@ -484,13 +648,15 @@ static void *worker(void *arg) {
     double prog = (double)done / cfg.games;
     double lr = cfg.lr + (cfg.lrEnd - cfg.lr) * prog;
     int turns;
-    double o = train_game(lr, moves, &rng, states, &turns);
+    double o = cfg.lookahead > 0 ? train_game2(lr, moves, replies, &rng, states, &turns)
+                                 : train_game(lr, moves, &rng, states, &turns);
     if (o == 1) __atomic_add_fetch(&st_dark, 1, __ATOMIC_RELAXED);
     else if (o == 0) __atomic_add_fetch(&st_light, 1, __ATOMIC_RELAXED);
     __atomic_add_fetch(&st_turns, turns, __ATOMIC_RELAXED);
     __atomic_add_fetch(&st_games, 1, __ATOMIC_RELAXED);
   }
   free(moves);
+  free(replies);
   free(states);
   return NULL;
 }
@@ -574,6 +740,12 @@ static int run_training(void) {
              next, (now_s() - start) / 60, dg, 100.0 * (dark - lastDark) / dg, 100.0 * (light - lastLight) / dg,
              (double)(turns - lastTurns) / dg);
     log_line(line);
+    if (cfg.lookahead > 0) {
+      long vg = st_vsGames, vp = st_vsPoints2;
+      snprintf(line, sizeof line, "  vs today's evaluation: learner scored %.1f%% in %ld training games so far (this run)",
+               vg ? 50.0 * vp / vg : 0.0, vg);
+      log_line(line);
+    }
     for (int i = 0; i < RAW_COUNT; i++) {
       snprintf(line, sizeof line, "  %-13s %8.3f / %8.3f", RAW_NAMES[i], snap[i], snap[i + RAW_COUNT]);
       log_line(line);
@@ -619,6 +791,7 @@ static int run_verify(int games, uint64_t seed) {
         double phi[FEATURE_COUNT];
         extract_features(&f, phi);
         for (int i = 0; i < FEATURE_COUNT; i++) printf(" %.17g", phi[i]);
+        printf(" %.17g", classic_eval(&f, 0));
       }
       printf("\n");
     }
@@ -653,7 +826,8 @@ int main(int argc, char **argv) {
   init_geometry();
   if (argc >= 2 && !strcmp(argv[1], "verify")) return run_verify(argc > 2 ? atoi(argv[2]) : 100, argc > 3 ? strtoull(argv[3], 0, 10) : 7);
   if (argc >= 2 && !strcmp(argv[1], "bench")) return run_bench(argc > 2 ? atoi(argv[2]) : 50);
-  if (argc >= 6 && !strcmp(argv[1], "train")) {
+  if (argc >= 6 && (!strcmp(argv[1], "train") || !strcmp(argv[1], "train2"))) {
+    int recipe2 = !strcmp(argv[1], "train2");
     cfg.games = atol(argv[2]);
     cfg.checkpoint = atol(argv[3]);
     cfg.threads = atoi(argv[4]);
@@ -665,8 +839,21 @@ int main(int argc, char **argv) {
     cfg.seed = argc > 10 ? strtoull(argv[10], 0, 10) : 20261217;
     if (cfg.threads < 1 || cfg.threads > 256) cfg.threads = 4;
     if (argc > 11) {
-      st_games = load_checkpoint(argv[11]);
-      printf("resuming from %s at %ld games\n", argv[11], st_games);
+      if (strcmp(argv[11], "-")) st_games = load_checkpoint(argv[11]);
+      if (strcmp(argv[11], "-")) printf("resuming from %s at %ld games\n", argv[11], st_games);
+    }
+    if (recipe2) {
+      /* train2 ... seed <resume.json|-> <init.json|-> <lookahead> <beam> <pClassic> */
+      if (argc > 11 && !strcmp(argv[11], "-")) st_games = 0;
+      if (argc > 12 && strcmp(argv[12], "-")) {
+        load_checkpoint(argv[12]); /* start from these weights, game count 0 */
+        printf("starting from the weights in %s\n", argv[12]);
+      }
+      cfg.lookahead = argc > 13 ? atoi(argv[13]) : 2;
+      cfg.beam = argc > 14 ? atoi(argv[14]) : 12;
+      cfg.pClassic = argc > 15 ? atof(argv[15]) : 0.5;
+      printf("recipe 2: lookahead %d, beam %d, %.0f%% of games vs today's evaluation\n", cfg.lookahead, cfg.beam,
+             100 * cfg.pClassic);
     }
     return run_training();
   }

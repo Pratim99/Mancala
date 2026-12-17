@@ -11,12 +11,14 @@
  *      and turn count must match;
  *   2. the AI's FastBoard (src/ai/fastboard.ts): same legal-turn count, and
  *      the learned-evaluation feature vector (src/ai/features.ts) after
- *      every turn must equal the C one to within 1e-9.
+ *      every turn must equal the C one to within 1e-9, and the hand-tuned
+ *      evaluation (src/ai/evaluate.ts) must equal the C port's value.
  * Any mismatch is printed and the script exits with code 1.
  */
 import { readFileSync } from 'node:fs';
 import { FastBoard, MAX_TURNS, turnToMoves } from '../src/ai/fastboard';
 import { FEATURE_COUNT, extractFeatures } from '../src/ai/features';
+import { evaluate } from '../src/ai/evaluate';
 import {
   applyMove, legalPlacements, legalSows, newGame, type GameState, type PlaceMove, type SowMove,
 } from '../src/core';
@@ -80,6 +82,10 @@ function verify(path: string): number {
             break;
           }
         }
+        // The hand-tuned evaluation (used by recipe 2's opponent) must match too.
+        const classicC = Number(parts[3 + FEATURE_COUNT]);
+        const classicTs = evaluate(fast, 0, true);
+        if (Math.abs(classicC - classicTs) > 1e-6) fail(`hand-tuned evaluation: TypeScript ${classicTs}, C ${classicC}`);
       }
     } else if (parts[0] === 'R') {
       const winner = Number(parts[1]);
