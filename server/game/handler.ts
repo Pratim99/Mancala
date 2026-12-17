@@ -8,6 +8,7 @@ import { parseMove, type GameErrorCode, type GameRequest, type GameResponse } fr
 import { RATE_LIMITS, checkRateLimits, type RateBucket, type RateLimiter } from './rateLimit';
 import { ServiceError, cancelGame, createGame, joinGame, playMove, resign, secureRandom, type GameStore } from './service';
 import { claimTimeout } from './timeout';
+import { claimAbandon, reportActivity } from './abandon';
 import { seek, unseek, type QueueStore } from './matchmaking';
 
 /** What the handler needs from its environment. */
@@ -98,6 +99,8 @@ export function parseRequest(body: unknown): GameRequest | null {
       return b.match ? { action: 'resign', gameId: b.gameId, match: true } : { action: 'resign', gameId: b.gameId };
     case 'cancel':
     case 'timeout':
+    case 'active':
+    case 'abandon':
       return isId(b.gameId) ? { action: b.action, gameId: b.gameId } : null;
     case 'seek':
       return b.mode === 'casual' || b.mode === 'ranked' ? { action: 'seek', mode: b.mode } : null;
@@ -117,6 +120,8 @@ function dispatchGame(store: GameStore, userId: string, req: Exclude<GameRequest
     case 'resign': return resign(store, userId, req.gameId, req.match ?? false);
     case 'cancel': return cancelGame(store, userId, req.gameId);
     case 'timeout': return claimTimeout(store, userId, req.gameId);
+    case 'active': return reportActivity(store, userId, req.gameId);
+    case 'abandon': return claimAbandon(store, userId, req.gameId);
   }
 }
 

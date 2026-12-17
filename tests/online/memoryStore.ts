@@ -15,6 +15,8 @@ import type { Clock, GameStore, NewGame } from '../../server/game/service';
 export class MemoryStore implements GameStore {
   readonly games = new Map<string, OnlineGame>();
   readonly matches = new Map<string, OnlineMatch>();
+  /** Last activity per "gameId/userId", as ISO times. */
+  readonly activity = new Map<string, string>();
   /** Counter for new ids; MemoryQueue draws match ids from it too. */
   nextId = 1;
 
@@ -128,6 +130,16 @@ export class MemoryStore implements GameStore {
   async getMatch(id: string): Promise<OnlineMatch | null> {
     const m = this.matches.get(id);
     return m ? structuredClone(m) : null;
+  }
+
+  /** Records activity at the store's current time. */
+  async touchActivity(gameId: string, userId: string): Promise<void> {
+    this.activity.set(`${gameId}/${userId}`, this.stamp());
+  }
+
+  /** Reads the last recorded activity. */
+  async getActivity(gameId: string, userId: string): Promise<string | null> {
+    return this.activity.get(`${gameId}/${userId}`) ?? null;
   }
 
   /** Aborts a waiting game. */

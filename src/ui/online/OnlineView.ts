@@ -490,7 +490,7 @@ export class OnlineView {
           ]),
         );
       } else {
-        if (match?.match.status === 'finished') rows.push(htmlEl('p', { class: 'text-sm text-gold-hi' }, [describeMatchEnd(match)]));
+        if (match?.match.status === 'finished') rows.push(htmlEl('p', { class: 'text-sm text-gold-hi' }, [describeMatchEnd(match, game.result?.reason === 'abandon')]));
         rows.push(this.button('Back to lobby', () => this.actions.backToLobby(), undefined, true));
       }
     }
@@ -647,6 +647,7 @@ export function describeEnd(game: OnlineGame, side: Player | null, players: [Pro
   const winner = side === r.winner ? 'You' : players[r.winner]?.username ?? PLAYER_NAMES[r.winner];
   const how = r.reason === 'resign' ? 'by resignation'
     : r.reason === 'timeout' ? 'on time (the other clock ran out)'
+      : r.reason === 'abandon' ? 'because the other player left (no activity for 2 minutes)'
       : r.reason === 'wells' ? 'by holding 5 wells' : 'on the final count';
   return `${winner} won ${how}.`;
 }
@@ -667,8 +668,9 @@ export function describeScore(model: MatchModel): string {
  * One sentence on how a finished match ended, with the local player's rating
  * change: "You won the match 3–1." or, when the loser conceded before the
  * score decided it, "You won the match: bob conceded at 1–1."
+ * `left` says the last game ended because the loser left: "bob left the match at 1–1."
  */
-export function describeMatchEnd(model: MatchModel): string {
+export function describeMatchEnd(model: MatchModel, left = false): string {
   const { match, role, names } = model;
   const winner = match.result?.winner ?? null;
   const delta = role && match.rating_delta ? match.rating_delta[role === 'a' ? 0 : 1] : null;
@@ -682,7 +684,7 @@ export function describeMatchEnd(model: MatchModel): string {
   const decided = matchOutcome(match.points, match.games_played)?.winner === winner;
   if (decided) return `${nameOf(winner)} won the match ${score}.${rating}`;
   const loser = otherRole(winner);
-  return `${nameOf(winner)} won the match: ${loser === role ? 'you' : nameOf(loser)} conceded at ${score}.${rating}`;
+  return `${nameOf(winner)} won the match: ${loser === role ? 'you' : nameOf(loser)} ${left ? 'left' : 'conceded'} at ${score}.${rating}`;
 }
 
 /** The card's first line: the kind of game, and for a ranked game its number and the match score. */
