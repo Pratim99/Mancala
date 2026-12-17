@@ -1,72 +1,104 @@
 /*
  * Sown stylesheet entry point.
  *
- * Tailwind CSS v4 provides the utilities used across the UI (panel, toolbar,
- * end banner). The @theme block defines the game's palette (walnut, felt
- * royal blue, gold, crimson, emerald) as Tailwind colours, so markup can say
- * `text-gold` or `bg-royal`. A few repeated widgets (cards, buttons) are
- * defined once below as components. The flat SVG board keeps its own plain
+ * Tailwind CSS v4 provides the utilities used across the UI (top bar, panel,
+ * toolbar, end banner, online cards). The look is a modern dark interface:
+ * near-black warm-neutral surfaces, hairline borders, one typeface (Inter,
+ * self-hosted so the CSP's font-src 'self' holds) and gold as the single
+ * accent, with royal blue reserved for "whose turn" cues. The board keeps its
+ * walnut, felt and gold artwork; only the chrome around it is minimal.
+ *
+ * The @theme block defines the palette as Tailwind colours (`text-gold`,
+ * `bg-surface`). Widgets repeated across modules (cards, buttons, segmented
+ * controls, inputs, labels) are defined once below as components, so every
+ * screen shares the same shapes. The flat SVG board keeps its own plain
  * stylesheet, board2d.css. Tailwind only ships the classes actually used.
  */
 @import "tailwindcss";
+@import "@fontsource-variable/inter";
 @import "./board2d.css";
 
 @theme {
-  --color-ink: #efe3cc;
-  --color-ink-dim: #c4b497;
-  --color-ink-faint: #8f7f66;
+  /* Text: warm off-white, then two quieter steps. */
+  --color-ink: #f3efe8;
+  --color-ink-dim: #b3aca1;
+  --color-ink-faint: #7c766d;
+  /* Brand accent (also used by the board's embroidery and wordmark). */
   --color-gold: #e2b65a;
-  --color-gold-hi: #f8dd96;
+  --color-gold-hi: #f5d58e;
   --color-gold-lo: #8f6820;
-  --color-royal: #2347b3;
+  --color-royal: #3a63e0;
   --color-royal-deep: #142a6c;
   --color-crimson: #8c1631;
   --color-emerald: #0d6a4c;
+  /* Surfaces: page, raised card, control fill, hairline. */
+  --color-night: #0b0a09;
+  --color-surface: #151412;
+  --color-raised: #1d1b19;
+  --color-line: rgb(255 255 255 / 0.08);
+  /* Kept for the board artwork and bead swatches. */
   --color-walnut-700: #4a2c18;
   --color-walnut-800: #2e1b10;
   --color-walnut-900: #1b110b;
-  --color-night: #0b0807;
+  --font-sans: "Inter Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  /* The 2D board's coordinates still use a serif, engraved into the wood. */
   --font-serif: "Palatino Linotype", Palatino, "Book Antiqua", Georgia, "Times New Roman", serif;
-  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-  --shadow-card: 0 1px 0 rgb(255 235 200 / 0.05) inset, 0 10px 30px -8px rgb(0 0 0 / 0.6);
-  --shadow-glow: 0 0 0 1px rgb(248 221 150 / 0.45), 0 0 24px -4px rgb(226 182 90 / 0.45), 0 10px 30px -8px rgb(0 0 0 / 0.6);
+  --shadow-card: 0 1px 0 rgb(255 255 255 / 0.04) inset, 0 8px 24px -12px rgb(0 0 0 / 0.7);
+  --shadow-glow: 0 0 0 1px rgb(226 182 90 / 0.55), 0 8px 28px -10px rgb(226 182 90 / 0.35);
 }
 
 @layer base {
   html {
     min-height: 100%;
     background: var(--color-night);
+    color-scheme: dark;
   }
   body {
     min-height: 100vh;
     font-family: var(--font-sans);
+    font-feature-settings: "cv11", "ss01";
     color: var(--color-ink);
+    /* One soft warm light behind the board, nothing else. */
     background:
-      radial-gradient(ellipse 70% 60% at 38% 45%, rgb(122 72 34 / 0.26), transparent 70%),
-      radial-gradient(ellipse 50% 50% at 85% 15%, rgb(31 63 158 / 0.16), transparent 70%),
-      radial-gradient(circle at 50% 50%, var(--color-walnut-900), var(--color-night) 75%);
+      radial-gradient(ellipse 60% 55% at 35% 40%, rgb(226 182 90 / 0.06), transparent 70%),
+      var(--color-night);
     background-attachment: fixed;
     -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+  ::selection {
+    background: rgb(226 182 90 / 0.35);
   }
   [hidden] {
     display: none !important;
   }
+  :focus-visible {
+    outline: 2px solid var(--color-gold-hi);
+    outline-offset: 2px;
+  }
 }
 
 @layer components {
-  /* Board column: a square that fits beside the panel on wide screens (leaving room for the toolbar). */
+  /* Top bar: wordmark on the left, account button on the right. */
+  .topbar {
+    @apply sticky top-0 z-20 flex h-14 w-full items-center justify-between gap-3 border-b border-line
+      bg-night/75 px-[clamp(12px,2vw,28px)] backdrop-blur-xl;
+  }
+
+  /* Board column: a square that fits beside the panel on wide screens (leaving room for the bar and toolbar). */
   .board-wrap {
-    --pad: clamp(10px, 2.2vh, 28px);
-    --tools: 46px;
-    width: min(calc(100vh - 2 * var(--pad) - var(--tools)), calc(100vw - 340px - 3 * clamp(16px, 2.5vw, 36px)));
+    --pad: clamp(12px, 2.4vh, 32px);
+    --tools: 52px;
+    --bar: 56px;
+    width: min(calc(100vh - var(--bar) - 2 * var(--pad) - var(--tools)), calc(100vw - 360px - 3 * clamp(16px, 2.5vw, 40px)));
     min-width: 280px;
     position: sticky;
-    top: var(--pad);
+    top: calc(var(--bar) + var(--pad));
   }
   @media (max-width: 860px) {
     .board-wrap {
       position: static;
-      width: min(100%, calc(100vh - 40px), 720px);
+      width: min(100%, calc(100vh - 96px), 720px);
     }
   }
 
@@ -82,35 +114,85 @@
     -webkit-tap-highlight-color: transparent;
   }
 
-  /* A panel card: translucent walnut with a fine gold edge. */
+  /* A panel card: a flat raised surface with a hairline edge. */
   .card {
-    @apply rounded-xl border border-gold/20 bg-walnut-800/75 px-4 py-3 shadow-card backdrop-blur-sm;
+    @apply rounded-2xl border border-line bg-surface/85 p-4 shadow-card backdrop-blur-md;
+  }
+  /* A card's small heading ("Move log", "Leaderboard"). */
+  .card-title {
+    @apply mb-3 text-[0.8rem] font-semibold tracking-wide text-ink-dim;
   }
 
-  /* Buttons: walnut by default, solid gold for the main action, ghost for minor ones. */
+  /* Buttons: neutral by default, solid gold for the main action, ghost for minor ones. */
   .btn {
-    @apply inline-flex items-center justify-center rounded-lg border border-gold/45 bg-gradient-to-b from-[#3a2618] to-[#241710]
-      px-4 py-2 font-medium tracking-wide text-ink shadow-md transition duration-150
-      hover:brightness-125 active:translate-y-px disabled:cursor-default disabled:opacity-45 disabled:hover:brightness-100
-      focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-hi;
+    @apply inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-line bg-raised px-4
+      text-sm font-medium text-ink transition duration-150
+      hover:border-white/15 hover:bg-[#262320] active:scale-[0.98]
+      disabled:pointer-events-none disabled:opacity-40;
   }
   .btn-gold {
-    @apply border-gold-hi from-gold-hi via-[#d9aa45] to-[#b0812a] text-[#2a1704];
+    @apply border-transparent bg-gold font-semibold text-[#1d1405] shadow-[0_6px_20px_-8px_rgb(226_182_90/0.6)]
+      hover:border-transparent hover:bg-gold-hi;
   }
   .btn-ghost {
-    @apply rounded-lg border border-gold/35 px-3 py-1.5 text-ink-dim transition-colors duration-150
-      hover:border-gold/70 hover:text-ink focus-visible:outline-2 focus-visible:outline-gold-hi;
+    @apply inline-flex items-center gap-2 rounded-full border border-line px-3 py-1.5 text-sm text-ink-dim
+      transition-colors duration-150 hover:border-white/20 hover:bg-white/5 hover:text-ink;
+  }
+
+  /* Segmented control: a recessed track whose pressed button becomes a raised pill. */
+  .seg {
+    @apply inline-flex gap-1 rounded-xl border border-line bg-black/30 p-1;
+  }
+  .seg > button {
+    @apply flex-1 cursor-pointer whitespace-nowrap rounded-lg px-2.5 py-1.5 text-sm font-medium text-ink-dim transition-colors duration-150
+      hover:text-ink disabled:cursor-not-allowed disabled:opacity-40
+      aria-pressed:bg-raised aria-pressed:text-ink aria-pressed:shadow-[0_1px_0_rgb(255_255_255/0.06)_inset,0_2px_8px_-2px_rgb(0_0_0/0.6)];
+  }
+
+  /* Form fields: a small label above an input or select. */
+  .field-label {
+    @apply flex flex-col gap-1.5 text-xs font-medium text-ink-faint;
+  }
+  .input,
+  .select {
+    @apply h-10 rounded-xl border border-line bg-black/30 px-3 text-sm text-ink transition-colors duration-150
+      placeholder:text-ink-faint hover:border-white/15 focus:border-gold/60 focus:outline-none;
+  }
+  /* Selects drop the native arrow for a thin chevron. */
+  .select {
+    @apply cursor-pointer appearance-none bg-no-repeat pr-9;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23b3aca1' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
+    background-position: right 0.7rem center;
+    background-size: 14px;
+  }
+  .select option {
+    background: var(--color-raised);
+  }
+  .link {
+    @apply text-sm text-gold underline-offset-4 hover:underline;
   }
 
   /* The little bead swatches used for player names and the status line. */
   .bead-0 {
     background: radial-gradient(circle at 36% 30%, #9196a3 0, #3d4049 16%, #101116 55%, #050507 88%, #2a2c36 100%);
+    box-shadow: 0 0 0 1px rgb(255 255 255 / 0.18);
   }
   .bead-1 {
     background: radial-gradient(circle at 36% 30%, #fff 0, #fbf5e6 30%, #e2d5bb 70%, #b8a57f 92%, #cdbb98 100%);
   }
+  /* Wells-to-win segments on the player cards: empty, then gold once that many wells are held. */
+  .pip {
+    background: rgb(255 255 255 / 0.06);
+    border: 1px solid rgb(255 255 255 / 0.08);
+  }
   .pip-on {
-    background: radial-gradient(circle at 35% 30%, #fff1c0, var(--color-gold) 60%, var(--color-gold-lo));
-    border-color: var(--color-gold-hi);
+    background: var(--color-gold);
+    border-color: var(--color-gold);
+  }
+
+  /* Thin scrollbars for scrolling lists inside cards. */
+  .scroll-thin {
+    scrollbar-width: thin;
+    scrollbar-color: rgb(255 255 255 / 0.15) transparent;
   }
 }

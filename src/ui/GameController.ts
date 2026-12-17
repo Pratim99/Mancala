@@ -36,6 +36,8 @@ interface TurnRecord {
 
 /** Where the controller mounts its views. */
 export interface ControllerHosts {
+  /** The top bar (wordmark and account button). */
+  header: HTMLElement;
   /** The square board area (both renderers and the end banner live here). */
   board: HTMLElement;
   /** Where the 3D / Simple switch and camera button go. */
@@ -98,7 +100,7 @@ export class GameController implements OnlineBoard {
       onBackgroundClick: () => this.clearSelection(),
     }, hosts.boardTools);
     this.banner = new EndBanner(hosts.board, () => this.playAgain());
-    this.panel = new Panel(hosts.panel, {
+    this.panel = new Panel(hosts.header, hosts.panel, {
       onNewGame: () => this.newGame(),
       onUndo: () => this.undo(),
       onSettingsChange: (s) => this.changeSettings(s),
