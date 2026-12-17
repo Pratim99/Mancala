@@ -5,12 +5,22 @@
  *
  * The Content Security Policy lists exactly what the page may load or talk
  * to: its own files, the Supabase project (REST, auth, functions and the
- * live-update WebSocket) and Cloudflare Turnstile's script and frame. Anything
+ * live-update WebSocket), Cloudflare Turnstile's script and frame, and
+ * Cloudflare Web Analytics (visitor stats, which Cloudflare adds to pages it
+ * serves on wellssown.com: a script plus a beacon it sends). Anything
  * else, such as a script injected through a bug, is refused by the browser.
  */
 
 /** Where Cloudflare Turnstile is served from. */
 export const TURNSTILE_ORIGIN = 'https://challenges.cloudflare.com';
+
+/**
+ * Cloudflare Web Analytics: where its script loads from and where it sends
+ * page-view beacons. Cloudflare inserts the script itself, so the build has no
+ * switch for it; other hosts simply never load it.
+ */
+export const WEB_ANALYTICS_SCRIPT_ORIGIN = 'https://static.cloudflareinsights.com';
+export const WEB_ANALYTICS_BEACON_ORIGIN = 'https://cloudflareinsights.com';
 
 /** The build settings that change the policy. */
 export interface HeaderOptions {
@@ -41,10 +51,10 @@ export function contentSecurityPolicy(options: HeaderOptions): string {
   const turnstile = options.turnstile ? [TURNSTILE_ORIGIN] : [];
   const directives: [string, string[]][] = [
     ['default-src', ["'self'"]],
-    ['script-src', ["'self'", ...turnstile]],
+    ['script-src', ["'self'", ...turnstile, WEB_ANALYTICS_SCRIPT_ORIGIN]],
     // Turnstile draws its check inside an iframe.
     ['frame-src', turnstile.length ? turnstile : ["'none'"]],
-    ['connect-src', ["'self'", ...supabaseOrigins(options.supabaseUrl)]],
+    ['connect-src', ["'self'", ...supabaseOrigins(options.supabaseUrl), WEB_ANALYTICS_BEACON_ORIGIN]],
     // The favicon is a data: URL; the 3D board paints its textures in canvases.
     ['img-src', ["'self'", 'data:', 'blob:']],
     // Motion and the board set inline styles at run time.

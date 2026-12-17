@@ -515,9 +515,11 @@ modified browser cannot switch them off.
    which absorbs denial-of-service floods for free and caches the game's files close to
    every player. `deploy/headers.ts` writes a `_headers` file into each build, and
    Cloudflare sends these headers with every page:
-   - a **Content Security Policy** that lets the page load scripts only from itself and
-     Cloudflare Turnstile, and connect only to itself and this build's Supabase project
-     (its https API and wss live-update socket). An injected script, a hijacked
+   - a **Content Security Policy** that lets the page load scripts only from itself,
+     Cloudflare Turnstile and Cloudflare Web Analytics, and connect only to itself, this
+     build's Supabase project (its https API and wss live-update socket) and Web
+     Analytics' beacon. Web Analytics (visitor stats, no cookies) is added to the page by
+     Cloudflare itself; see it under *Analytics & Logs > Web Analytics* in the dashboard. An injected script, a hijacked
      third-party file or an attempt to send data elsewhere is refused by the browser;
    - `X-Frame-Options: DENY` and `frame-ancestors 'none'` (no clickjacking in a frame),
      HSTS (always https), `nosniff`, a strict referrer policy, and a permissions policy
