@@ -39,7 +39,8 @@
 /* ------------------------------------------------------------------ ownership */
 
 .own-tint { pointer-events: none; }
-.own-tint.own-dark { fill: #07060a; fill-opacity: 0.4; stroke: #000; stroke-opacity: 0.35; stroke-width: 1; }
+/* Dark's squares get a slate tint: a black tint would vanish on the black board. */
+.own-tint.own-dark { fill: #4a5370; fill-opacity: 0.3; stroke: #8a94b3; stroke-opacity: 0.3; stroke-width: 1; }
 .own-tint.own-light { fill: #fff0d2; fill-opacity: 0.15; stroke: #fff0d2; stroke-opacity: 0.25; stroke-width: 1; }
 .own-halo { fill: none; stroke-width: 3.2; pointer-events: none; }
 .own-halo.own-dark { stroke: #0a0a0e; stroke-opacity: 0.9; }

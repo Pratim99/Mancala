@@ -62,8 +62,9 @@ export class PieceLayer {
     this.hand.count = 0;
 
     const tintGeo = tintGeometry();
+    // Dark's tint is slate, not black: a black tint would vanish on the black board.
     this.tints = [
-      this.instanced(tintGeo, new MeshBasicMaterial({ color: '#050407', transparent: true, opacity: 0.38, depthWrite: false })),
+      this.instanced(tintGeo, new MeshBasicMaterial({ color: '#4a5370', transparent: true, opacity: 0.32, depthWrite: false })),
       this.instanced(tintGeo, new MeshBasicMaterial({ color: '#fff0d2', transparent: true, opacity: 0.17, depthWrite: false })),
     ];
     const haloGeo = new TorusGeometry(CUP_RADIUS + 0.075, 0.024, 8, 48);

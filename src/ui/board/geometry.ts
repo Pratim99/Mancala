@@ -11,7 +11,7 @@ export const VIEW = 1000;
 /** Edge length of one grid cell. */
 export const CELL = 88;
 
-/** Top-left corner of the 10 x 10 grid (the walnut margin is outside it). */
+/** Top-left corner of the 10 x 10 grid (the engraved margin is outside it). */
 export const ORIGIN = (VIEW - CELL * SIZE) / 2;
 
 /** Radius of a carved cup / well in the field. */

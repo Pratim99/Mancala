@@ -35,7 +35,7 @@ export class ViewToolbar {
 
   /** Builds the toolbar inside `host` and wires its buttons to `handlers`. */
   constructor(host: HTMLElement, handlers: ToolbarHandlers) {
-    this.btn3d = htmlEl('button', { type: 'button', title: 'Walnut board in 3D' }, ['3D']);
+    this.btn3d = htmlEl('button', { type: 'button', title: 'Board in 3D' }, ['3D']);
     this.btnFlat = htmlEl('button', { type: 'button', title: 'Flat board: lighter, and best for screen readers' }, ['Simple']);
     this.btnView = htmlEl('button', {
       type: 'button',

@@ -1,6 +1,6 @@
 /**
  * Procedural entry-ring and shadow textures for the 3D board, painted on
- * canvases at start-up (the walnut has its own module, walnut.ts).
+ * canvases at start-up (the black slab has its own module, slab.ts).
  *
  * Painting the lacquer and gold inlay in code means the 3D board downloads
  * no image files at all (0 KB of textures instead of the ~1-2 MB a

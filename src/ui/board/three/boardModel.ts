@@ -1,6 +1,6 @@
 /**
- * Builds the static 3D board: the walnut slab with 64 carved openings, a
- * turned cup in every opening (enamel-lined for the 8 wells), gold bezels on
+ * Builds the static 3D board: the black slab with 64 carved openings, a
+ * cup in every opening (enamel-lined for the 8 wells), gold bezels on
  * the wells, the lacquered entry ring inlaid on top with a brass cup in each
  * of its 32 side cells (compass stars in the corners), and a soft contact shadow underneath.
  *
@@ -61,14 +61,14 @@ function layFlat(shape: Shape, depth: number, bevel: number, top: number): Extru
   return geo;
 }
 
-/** The walnut slab: a bevelled rounded square with an opening over every field cell. */
+/** The black slab: a bevelled rounded square with an opening over every field cell. */
 function buildSlab(mats: BoardMaterials): Mesh {
   const shape = roundedSquare(BOARD_HALF, BOARD_CORNER);
   for (const cell of FIELD_CELLS) shape.holes.push(cupHole(cell));
-  const mesh = new Mesh(layFlat(shape, BOARD_THICKNESS, 0.04, 0), mats.walnut);
+  const mesh = new Mesh(layFlat(shape, BOARD_THICKNESS, 0.04, 0), mats.slab);
   mesh.receiveShadow = true;
   mesh.castShadow = true;
-  mesh.name = 'walnut-slab';
+  mesh.name = 'slab';
   return mesh;
 }
 
@@ -92,23 +92,12 @@ function buildEntryRing(mats: BoardMaterials): Mesh {
  * A shallow bowl of opening `radius` and `depth`: the bottom cap of a sphere
  * whose rim lies at y = 0 and whose lowest point is at y = -depth. Rendered
  * double-sided so its inside is visible.
- *
- * Its UVs are rewritten as polar coordinates (u = angle around the centre,
- * v = distance from the centre, 0 to 1 at the rim), so a texture painted in
- * horizontal bands (walnut.turnedCupMaps) wraps into concentric rings.
  */
 export function bowlGeometry(radius: number, depth: number): SphereGeometry {
   const sphereR = (radius ** 2 + depth ** 2) / (2 * depth);
   const theta = Math.asin(radius / sphereR);
   const geo = new SphereGeometry(sphereR, ROUND_SEGMENTS, 10, 0, Math.PI * 2, Math.PI - theta, theta);
   geo.translate(0, sphereR - depth, 0);
-  const pos = geo.attributes.position;
-  const uv = geo.attributes.uv;
-  for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i);
-    const z = pos.getZ(i);
-    uv.setXY(i, Math.atan2(z, x) / (2 * Math.PI) + 0.5, Math.min(1, Math.hypot(x, z) / radius));
-  }
   return geo;
 }
 
@@ -176,7 +165,7 @@ export function buildBoardModel(mats: BoardMaterials): Group {
     buildSlab(mats),
     buildEntryRing(mats),
     ...buildBrassCups(mats),
-    instanceAt(cup, mats.cupWood, plainCups, 'cups'),
+    instanceAt(cup, mats.cupBlack, plainCups, 'cups'),
     instanceAt(cup, mats.enamelCrimson, OUTER_WELLS, 'outer-wells'),
     instanceAt(cup, mats.enamelEmerald, INNER_WELLS, 'inner-wells'),
     buildWellRims(mats),

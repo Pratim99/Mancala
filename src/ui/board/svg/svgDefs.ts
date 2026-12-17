@@ -1,6 +1,6 @@
 /**
- * Shared SVG <defs> for the board: the procedural walnut-grain and lacquer
- * filters, the inset shadow used for carved cups, gold, brass and enamel
+ * Shared SVG <defs> for the board: the black slab gradient, the procedural
+ * lacquer filter, the inset shadow used for carved cups, gold, brass and enamel
  * gradients, glow, and the glass/pearl bead gradients. Everything is generated from
  * SVG primitives so the game needs no image files.
  */
@@ -8,8 +8,7 @@ import { svgEl } from '../../dom';
 
 /** Ids of every paint server and filter defined here, so callers avoid typos. */
 export const DEF = {
-  wood: 'fw-wood',
-  woodRail: 'fw-wood-rail',
+  slab: 'fw-slab',
   lacquer: 'fw-lacquer',
   inset: 'fw-inset',
   insetSoft: 'fw-inset-soft',
@@ -41,12 +40,6 @@ export function ref(id: string): string {
  * 1000-unit viewBox, so grain and fleck sizes are stable at any zoom.
  */
 const DEFS_MARKUP = `
-  <!-- Walnut: long horizontal fibres warped by a slow noise field, mapped to the same warm
-       oiled-walnut browns as the 3D board (three/walnut.ts), plus pores. The frame rails use a
-       second seed so their grain does not run on from the panel's. -->
-  ${walnutFilter(DEF.wood, 7)}
-  ${walnutFilter(DEF.woodRail, 31)}
-
   <!-- Royal-blue lacquer: slow clouds of depth and a sparse sparkle of metallic flecks. -->
   <filter id="${DEF.lacquer}" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">
     <feTurbulence type="fractalNoise" baseFrequency="0.012" numOctaves="3" seed="4" result="cloud"/>
@@ -100,28 +93,36 @@ const DEFS_MARKUP = `
     <stop offset="1" stop-color="#f0cd76"/>
   </linearGradient>
 
+  <!-- Black lacquer slab: near-black, a touch lighter toward the light (upper left). -->
+  <linearGradient id="${DEF.slab}" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#1d1d22"/>
+    <stop offset="0.5" stop-color="#121215"/>
+    <stop offset="1" stop-color="#0a0a0c"/>
+  </linearGradient>
+
   <!-- Varnish sheen laid over the whole board. -->
   <linearGradient id="${DEF.sheen}" x1="0" y1="0" x2="1" y2="1">
-    <stop offset="0" stop-color="#ffe6c4" stop-opacity="0.16"/>
-    <stop offset="0.35" stop-color="#ffe6c4" stop-opacity="0.02"/>
+    <stop offset="0" stop-color="#ffffff" stop-opacity="0.07"/>
+    <stop offset="0.35" stop-color="#ffffff" stop-opacity="0.01"/>
     <stop offset="0.7" stop-color="#000000" stop-opacity="0.05"/>
     <stop offset="1" stop-color="#000000" stop-opacity="0.25"/>
   </linearGradient>
   <linearGradient id="${DEF.frameBevel}" x1="0" y1="0" x2="0" y2="1">
-    <stop offset="0" stop-color="#f3c995" stop-opacity="0.45"/>
-    <stop offset="0.5" stop-color="#f3c995" stop-opacity="0.05"/>
+    <stop offset="0" stop-color="#ffffff" stop-opacity="0.22"/>
+    <stop offset="0.5" stop-color="#ffffff" stop-opacity="0.03"/>
     <stop offset="1" stop-color="#000" stop-opacity="0.5"/>
   </linearGradient>
 
-  <radialGradient id="${DEF.cupShade}" cx="0.5" cy="0.56" r="0.55">
-    <stop offset="0" stop-color="#1c0d05" stop-opacity="0.1"/>
-    <stop offset="0.75" stop-color="#1c0d05" stop-opacity="0.24"/>
-    <stop offset="1" stop-color="#0c0502" stop-opacity="0.45"/>
+  <!-- Carved cup in black lacquer: dark at the near wall, catching light on the far, lower wall. -->
+  <radialGradient id="${DEF.cupShade}" cx="0.56" cy="0.64" r="0.62">
+    <stop offset="0" stop-color="#2b2b31"/>
+    <stop offset="0.65" stop-color="#101013"/>
+    <stop offset="1" stop-color="#050506"/>
   </radialGradient>
   <linearGradient id="${DEF.cupRim}" x1="0" y1="0" x2="0" y2="1">
     <stop offset="0" stop-color="#000" stop-opacity="0.35"/>
-    <stop offset="0.55" stop-color="#ffd9a8" stop-opacity="0"/>
-    <stop offset="1" stop-color="#ffd9a8" stop-opacity="0.6"/>
+    <stop offset="0.55" stop-color="#ffffff" stop-opacity="0"/>
+    <stop offset="1" stop-color="#ffffff" stop-opacity="0.28"/>
   </linearGradient>
   <!-- Brass cups on the ring: a polished rolled rim, lit from the upper left, around a darker
        concave dish (light catches the far, lower-right wall of a hollow). -->
@@ -157,8 +158,8 @@ const DEFS_MARKUP = `
     <stop offset="0" stop-color="#9196a3"/>
     <stop offset="0.16" stop-color="#3d4049"/>
     <stop offset="0.55" stop-color="#101116"/>
-    <stop offset="0.88" stop-color="#050507"/>
-    <stop offset="1" stop-color="#2a2c36"/>
+    <stop offset="0.84" stop-color="#08080b"/>
+    <stop offset="1" stop-color="#5a5f70"/>
   </radialGradient>
   <radialGradient id="${DEF.beadLight}" cx="0.36" cy="0.3" r="0.8">
     <stop offset="0" stop-color="#ffffff"/>
@@ -178,31 +179,6 @@ const DEFS_MARKUP = `
     <stop offset="1" stop-color="#000" stop-opacity="0"/>
   </radialGradient>
 `;
-
-/**
- * Markup for one walnut-grain filter. `seed` picks the grain pattern, so
- * pieces cut from "different boards" (panel and frame rails) do not match.
- */
-function walnutFilter(id: string, seed: number): string {
-  return `
-  <filter id="${id}" x="-2%" y="-2%" width="104%" height="104%" color-interpolation-filters="sRGB">
-    <feTurbulence type="fractalNoise" baseFrequency="0.0032 0.11" numOctaves="4" seed="${seed}" result="grain"/>
-    <feTurbulence type="fractalNoise" baseFrequency="0.004 0.009" numOctaves="2" seed="${seed + 14}" result="warp"/>
-    <feDisplacementMap in="grain" in2="warp" scale="30" xChannelSelector="R" yChannelSelector="G" result="wavy"/>
-    <feColorMatrix in="wavy" type="matrix"
-      values="2.4 0 0 0 -0.7  2.4 0 0 0 -0.7  2.4 0 0 0 -0.7  0 0 0 0 1" result="gray"/>
-    <feComponentTransfer in="gray" result="wood">
-      <feFuncR type="table" tableValues="0.27 0.40 0.33 0.50 0.38 0.58 0.44"/>
-      <feFuncG type="table" tableValues="0.165 0.255 0.205 0.325 0.245 0.385 0.285"/>
-      <feFuncB type="table" tableValues="0.10 0.165 0.13 0.21 0.155 0.255 0.18"/>
-    </feComponentTransfer>
-    <feTurbulence type="fractalNoise" baseFrequency="0.6 0.035" numOctaves="2" seed="${seed + 4}" result="pores"/>
-    <feColorMatrix in="pores" type="matrix"
-      values="0 0 0 0 0.06  0 0 0 0 0.035  0 0 0 0 0.02  -1.4 0 0 0 0.55" result="poreShade"/>
-    <feComposite in="poreShade" in2="wood" operator="over" result="woodPores"/>
-    <feComposite in="woodPores" in2="SourceGraphic" operator="in"/>
-  </filter>`;
-}
 
 /** Builds the <defs> element holding every filter and gradient listed in DEF. */
 export function buildDefs(): SVGDefsElement {

@@ -4,7 +4,7 @@
  *
  * World axes: +X is to the right (columns), +Z is toward the viewer (rows grow
  * downward on screen, as in the rules engine), +Y is up. The top surface of
- * the walnut is y = 0; field cups are carved below it and the lacquered
+ * the slab is y = 0; field cups are carved below it and the lacquered
  * entry ring is inlaid on top of it.
  *
  * All sizes are derived from the SVG geometry (board/geometry.ts) by dividing
@@ -19,13 +19,13 @@ export const GRID_HALF = SIZE / 2;
 /** Half the width of the 8 x 8 field (entry ring inner edge). */
 export const FIELD_HALF = GRID_HALF - 1;
 
-/** Half the width of the whole walnut slab, including the engraved margin. */
+/** Half the width of the whole slab, including the engraved margin. */
 export const BOARD_HALF = GRID_HALF + ORIGIN / CELL;
 
-/** Corner radius of the walnut slab: small, like a mitred picture frame with eased corners. */
+/** Corner radius of the slab: small, eased corners. */
 export const BOARD_CORNER = 10 / CELL;
 
-/** Thickness of the walnut slab. */
+/** Thickness of the slab. */
 export const BOARD_THICKNESS = 0.42;
 
 /** Radius of a carved cup or well opening. */
@@ -90,7 +90,7 @@ export function cellToWorld(cell: Cell): Vec3 {
 
 /**
  * Maps a point on the board surface back to the grid cell under it, or null
- * if it lies outside the 10 x 10 grid (on the walnut margin or off the board).
+ * if it lies outside the 10 x 10 grid (on the engraved margin or off the board).
  */
 export function worldToCell(x: number, z: number): Cell | null {
   const col = Math.floor(x + GRID_HALF);

@@ -6,7 +6,7 @@
  * near-black warm-neutral surfaces, hairline borders, one typeface (Inter,
  * self-hosted so the CSP's font-src 'self' holds) and gold as the single
  * accent, with royal blue reserved for "whose turn" cues. The board keeps its
- * walnut, felt and gold artwork; only the chrome around it is minimal.
+ * black lacquer, blue ring and gold artwork; only the chrome around it is minimal.
  *
  * The @theme block defines the palette as Tailwind colours (`text-gold`,
  * `bg-surface`). Widgets repeated across modules (cards, buttons, segmented
