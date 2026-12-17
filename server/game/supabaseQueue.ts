@@ -1,6 +1,6 @@
 /**
  * QueueStore backed by the Supabase database (see
- * supabase/migrations/20261215190000_matchmaking.sql). Joining or checking in,
+ * supabase/migrations/20261217030000_matchmaking.sql). Joining or checking in,
  * finding candidates and pairing each run as one SQL function, so the
  * database's clock and row locks decide every race. Uses a service-role
  * client, which bypasses row-level security, so it must only run on the server.

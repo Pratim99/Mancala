@@ -1,4 +1,4 @@
--- Privileges for matchmaking (see 20261215190000_matchmaking.sql).
+-- Privileges for matchmaking (see 20261217030000_matchmaking.sql).
 -- Browsers get nothing: the queue is private. Only the game server function
 -- (service role) reads and clears queue rows and calls the queue functions.
 -- (UPDATE lets the integration tests stand in for waiting by moving

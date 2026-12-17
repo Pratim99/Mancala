@@ -1,6 +1,6 @@
 /**
  * In-memory QueueStore for unit tests. Behaves like the SQL functions in
- * supabase/migrations/20261215190000_matchmaking.sql (keep your place only
+ * supabase/migrations/20261217030000_matchmaking.sql (keep your place only
  * while checking in, stale players left out, pairing only two players who
  * are both still waiting, ranked pairing creating a match whose player A
  * waited longer) and creates games in a MemoryStore, using its clock.
