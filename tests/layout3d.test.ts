@@ -7,8 +7,8 @@ import { describe, expect, it } from 'vitest';
 import { CELL_COUNT, RING_CELLS, cellAt, isRing } from '../src/core';
 import { MAX_DRAWN_BEADS } from '../src/ui/board/geometry';
 import {
-  BEAD_RADIUS, CUP_DEPTH, CUP_RADIUS, FELT_THICKNESS, arcPoint, beadRestPositions, cellToWorld, cupSurfaceY,
-  drawnCounts, stackBeads, worldToCell,
+  BEAD_RADIUS, CUP_DEPTH, CUP_RADIUS, RING_THICKNESS, arcPoint, beadRestPositions, cellToWorld, cupSurfaceY,
+  drawnCounts, hasBrassCup, stackBeads, worldToCell,
 } from '../src/ui/board/three/layout';
 
 describe('3D layout', () => {
@@ -39,11 +39,25 @@ describe('3D layout', () => {
     expect(cupSurfaceY(CUP_RADIUS / 2)).toBeGreaterThan(-CUP_DEPTH);
   });
 
-  it('rests beads inside field cups and on top of the felt ring', () => {
+  it('rests beads inside field cups and on top of the entry ring', () => {
     const field = beadRestPositions(cellAt(4, 4), 3);
     expect(field).toHaveLength(3);
     for (const p of field) expect(p.y).toBeLessThan(BEAD_RADIUS);
-    for (const p of beadRestPositions(RING_CELLS[5], 2)) expect(p.y).toBeGreaterThan(FELT_THICKNESS);
+    for (const p of beadRestPositions(RING_CELLS[5], 2)) expect(p.y).toBeGreaterThan(RING_THICKNESS);
+  });
+
+  it('sets a brass cup in every ring cell except the four corners', () => {
+    const cups = RING_CELLS.filter(hasBrassCup);
+    expect(cups).toHaveLength(RING_CELLS.length - 4);
+    for (const corner of [cellAt(0, 0), cellAt(0, 9), cellAt(9, 0), cellAt(9, 9)]) expect(hasBrassCup(corner)).toBe(false);
+    expect(hasBrassCup(cellAt(4, 4))).toBe(false);
+  });
+
+  it('rests a lone ring bead on the brass rim, higher than on a corner star', () => {
+    const [onCup] = beadRestPositions(cellAt(0, 4), 1);
+    const [onStar] = beadRestPositions(cellAt(0, 0), 1);
+    expect(onCup.y).toBeGreaterThan(onStar.y);
+    expect(onStar.y).toBeGreaterThan(RING_THICKNESS);
   });
 
   it('never draws more than MAX_DRAWN_BEADS and keeps both colours visible', () => {

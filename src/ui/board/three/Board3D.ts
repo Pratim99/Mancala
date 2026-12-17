@@ -1,6 +1,6 @@
 /**
- * The Three.js board: a walnut slab with carved cups, a royal-blue felt
- * entry ring with gold embroidery and felt-lined wells, lit like an object on
+ * The Three.js board: a walnut slab with turned cups, a lacquered royal-blue
+ * entry ring with gold inlay and brass cups, and enamel wells, lit like an object on
  * a table. It implements the same BoardRenderer contract as the SVG board,
  * so the game controller drives it in exactly the same way.
  *
@@ -29,7 +29,7 @@ import {
 } from '../types';
 import { buildBoardModel, disposeBoardModel } from './boardModel';
 import { CameraRig, type ViewPreset } from './cameraRig';
-import { FELT_THICKNESS, arcPoint, cellToWorld, worldToCell, type Vec3 } from './layout';
+import { RING_THICKNESS, arcPoint, cellToWorld, worldToCell, type Vec3 } from './layout';
 import { createMaterials, disposeMaterials, type BoardMaterials } from './materials';
 import { OverlayLayer } from './overlay';
 import { PieceLayer } from './pieces';
@@ -59,7 +59,7 @@ export class Board3D implements BoardRenderer {
   private readonly pieces: PieceLayer;
   private readonly overlay: OverlayLayer;
   private readonly raycaster = new Raycaster();
-  private readonly surface = new Plane(new Vector3(0, 1, 0), -FELT_THICKNESS / 2);
+  private readonly surface = new Plane(new Vector3(0, 1, 0), -RING_THICKNESS / 2);
   private readonly resizeObserver: ResizeObserver;
   private frameQueued = false;
   private disposed = false;
@@ -184,7 +184,7 @@ export class Board3D implements BoardRenderer {
 
   // ---------------------------------------------------------------- animation
 
-  /** Drops the bead just placed on `cell` from above onto the felt, with a small bounce. */
+  /** Drops the bead just placed on `cell` from above onto the ring, with a small bounce. */
   async animatePlace(next: GameState, cell: Cell, player: Player, isStale: StaleCheck): Promise<void> {
     this.renderOverlay(EMPTY_OVERLAY);
     const dropped = this.pieces.render(next, { cell, player });

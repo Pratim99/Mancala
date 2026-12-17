@@ -18,8 +18,14 @@
  *  5. Finish: an oiled, satin finish. Roughness is moderate overall, a touch
  *     lower on the dense latewood, higher in the pores.
  *
- * The engraved coordinates are cut into the same height map, so they catch
- * the light like real engraving. Everything is painted once at start-up from
+ * The slab is built like the reference board: an inner panel with its grain
+ * running left to right, framed by four mitred rails whose grain runs along
+ * each side, with a fine dark joint at every mitre and around the panel.
+ *
+ * The engraved coordinates are cut into the same height map and inlaid in
+ * gold on the colour map, so they catch the light like real engraving.
+ * turnedCupMaps() paints the inside of the carved cups: concentric rings,
+ * as left by turning a cup on a lathe. Everything is painted once at start-up from
  * a fixed seed: no image downloads, and the board looks the same every visit.
  */
 import { CanvasTexture, LinearMipmapLinearFilter, SRGBColorSpace } from 'three';
@@ -36,9 +42,15 @@ export interface WalnutMaps {
 const FILES = 'abcdefgh';
 
 /** Walnut palette (sRGB 0-255): darkest latewood, mid heartwood, lightest earlywood. */
-const DARK = [27, 16, 10];
-const MID = [58, 36, 23];
-const LIGHT = [92, 59, 37];
+const DARK = [52, 31, 19];
+const MID = [96, 62, 41];
+const LIGHT = [138, 94, 64];
+
+/** Width (world units) of the dark joint lines at the mitres and around the panel. */
+const JOINT = 0.012;
+
+/** Where the frame rails begin: just outside the entry ring. */
+const FRAME_INNER = GRID_HALF + 0.04;
 
 /** A small deterministic PRNG (mulberry32). */
 function rng(seed: number): () => number {
@@ -56,6 +68,29 @@ function rng(seed: number): () => number {
 function smooth(a: number, b: number, x: number): number {
   const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
   return t * t * (3 - 2 * t);
+}
+
+/** Which part of the slab a point is on: the inner panel, a top/bottom rail ('end') or a left/right rail ('side'). */
+function framePiece(wx: number, wz: number): 'panel' | 'end' | 'side' {
+  const ax = Math.abs(wx);
+  const az = Math.abs(wz);
+  if (Math.max(ax, az) < FRAME_INNER) return 'panel';
+  return ax > az ? 'side' : 'end';
+}
+
+/**
+ * How strongly a point lies on a joint line (0 = not at all, 1 = centre of
+ * the line): the diagonal mitre at each corner and the seam between the
+ * frame rails and the inner panel.
+ */
+function jointShade(wx: number, wz: number): number {
+  const ax = Math.abs(wx);
+  const az = Math.abs(wz);
+  const m = Math.max(ax, az);
+  if (m < FRAME_INNER - JOINT) return 0;
+  const seam = 1 - smooth(0, JOINT, Math.abs(m - FRAME_INNER));
+  const mitre = m > FRAME_INNER ? 1 - smooth(0, JOINT, Math.abs(ax - az) / Math.SQRT2) : 0;
+  return Math.max(seam, mitre);
 }
 
 /**
@@ -124,12 +159,18 @@ export function walnutMaps(size = 1024): WalnutMaps {
   const RINGS = 42;
 
   for (let y = 0; y < size; y++) {
-    const v = y / size;
+    const wz = ((y + 0.5) / size) * 2 * BOARD_HALF - BOARD_HALF;
     for (let x = 0; x < size; x++) {
-      const u = x / size;
+      const wx = ((x + 0.5) / size) * 2 * BOARD_HALF - BOARD_HALF;
+      const piece = framePiece(wx, wz);
+      // Side rails run their grain along z (swap u and v); every rail is cut
+      // from a different part of the board (offset), so the grain breaks at the mitres.
+      const [u, v] = piece === 'side' ? [y / size, (x / size + 0.37) % 1]
+        : piece === 'end' ? [x / size, (y / size + 0.21) % 1]
+        : [x / size, y / size];
       const w = warp(u, v);
       // 1. Growth rings: phase across the grain, bent by the warp into arches.
-      const phase = v * RINGS + w * 1.7 + (u - 0.5) * (u - 0.5) * 1.6;
+      const phase = v * RINGS + w * 1.1 + (u - 0.5) * (u - 0.5) * 1.6;
       const ring = phase - Math.floor(phase);
       const late = smooth(0.35, 0.9, ring) * (1 - smooth(0.9, 1, ring));
       // 2. Fibre streaks: fine lines along the grain.
@@ -139,6 +180,8 @@ export function walnutMaps(size = 1024): WalnutMaps {
       const drift = 0.5 + 0.5 * tone(u * 3 + v * 5 + w * 2);
       let k = 0.52 - 0.26 * late + 0.3 * (streak - 0.5) + 0.22 * (drift - 0.5);
       k = Math.min(1, Math.max(0, k));
+      const joint = jointShade(wx, wz);
+      k *= 1 - 0.75 * joint;
       const lo = k < 0.5 ? DARK : MID;
       const hi = k < 0.5 ? MID : LIGHT;
       const t = k < 0.5 ? k * 2 : (k - 0.5) * 2;
@@ -148,7 +191,7 @@ export function walnutMaps(size = 1024): WalnutMaps {
       color[i * 4 + 1] = lo[1] + (hi[1] - lo[1]) * t;
       color[i * 4 + 2] = lo[2] + (hi[2] - lo[2]) * t + purple;
       color[i * 4 + 3] = 255;
-      height[i] = 0.12 * late + 0.1 * streak;
+      height[i] = 0.12 * late + 0.1 * streak - 0.4 * joint;
       rough[i] = 0.5 - 0.08 * late + 0.05 * (1 - streak);
     }
   }
@@ -172,6 +215,70 @@ export function walnutMaps(size = 1024): WalnutMaps {
     map: texture(colorCanvas, true),
     normalMap: texture(normalCanvas, false),
     roughnessMap: texture(roughCanvas, false),
+  };
+}
+
+/** The maps for the inside of a carved cup. */
+export interface TurnedCupMaps {
+  map: CanvasTexture;
+  normalMap: CanvasTexture;
+  roughnessMap: CanvasTexture;
+}
+
+/**
+ * Paints the inside of a turned cup, for UVs where u runs around the cup
+ * and v from its centre (0) to its rim (1) (see boardModel.cupGeometry).
+ * Bands across v therefore become the concentric rings a lathe leaves; a
+ * gentle wobble around u keeps them from looking machine-drawn, and the same
+ * walnut palette and fine fibre keep the cups matching the board. The
+ * centre is slightly darker, the way end grain soaks up oil.
+ */
+export function turnedCupMaps(size = 256): TurnedCupMaps {
+  const rand = rng(4243);
+  const wobble = noise1(9, rand);
+  const fibre = noise1(211, rand);
+  const tone = noise1(13, rand);
+  const n = size * size;
+  const color = new Uint8ClampedArray(n * 4);
+  const height = new Float32Array(n);
+  const rough = new Float32Array(n);
+  const RINGS = 5;
+  for (let y = 0; y < size; y++) {
+    const v = 1 - y / size;
+    for (let x = 0; x < size; x++) {
+      const u = x / size;
+      // Periodic in u (noise tables of 9 and 211 knots, sampled over whole periods), so no seam.
+      const phase = v * RINGS + wobble(u * 9) * 0.35 + v * v * 0.8;
+      const ring = phase - Math.floor(phase);
+      const late = smooth(0.4, 0.88, ring) * (1 - smooth(0.88, 1, ring));
+      const streak = 0.5 + 0.5 * fibre(u * 211 + v * 3);
+      let k = 0.56 - 0.14 * late + 0.12 * (streak - 0.5) + 0.12 * tone(u * 13 + v * 2) - 0.12 * (1 - v);
+      k = Math.min(1, Math.max(0, k));
+      const lo = k < 0.5 ? DARK : MID;
+      const hi = k < 0.5 ? MID : LIGHT;
+      const t = k < 0.5 ? k * 2 : (k - 0.5) * 2;
+      const i = y * size + x;
+      for (let ch = 0; ch < 3; ch++) color[i * 4 + ch] = lo[ch] + (hi[ch] - lo[ch]) * t;
+      color[i * 4 + 3] = 255;
+      height[i] = 0.1 * late + 0.04 * streak;
+      rough[i] = 0.62 - 0.06 * late;
+    }
+  }
+  const heightCanvas = toCanvas(size, (img) => {
+    for (let i = 0; i < n; i++) {
+      img.data[i * 4] = img.data[i * 4 + 1] = img.data[i * 4 + 2] = Math.round((0.5 + height[i] * 0.5) * 255);
+      img.data[i * 4 + 3] = 255;
+    }
+  });
+  return {
+    map: texture(toCanvas(size, (img) => img.data.set(color)), true),
+    normalMap: texture(normalsFrom(heightCanvas, size, 1.2), false),
+    roughnessMap: texture(toCanvas(size, (img) => {
+      for (let i = 0; i < n; i++) {
+        img.data[i * 4] = img.data[i * 4 + 1] = img.data[i * 4 + 2] = Math.round(rough[i] * 255);
+        img.data[i * 4 + 3] = 255;
+      }
+    }), false),
   };
 }
 
@@ -220,7 +327,7 @@ function slabPx(world: number, size: number): number {
 function eachGlyph(ctx: CanvasRenderingContext2D, size: number, draw: (text: string, x: number, y: number) => void): void {
   const px = size / (2 * BOARD_HALF);
   const margin = (BOARD_HALF - GRID_HALF) / 2;
-  ctx.font = `italic 600 ${Math.round(px * 0.27)}px "Palatino Linotype", Palatino, Georgia, serif`;
+  ctx.font = `500 ${Math.round(px * 0.27)}px "Palatino Linotype", Palatino, Georgia, serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   for (let i = 0; i < 8; i++) {
@@ -231,10 +338,10 @@ function eachGlyph(ctx: CanvasRenderingContext2D, size: number, draw: (text: str
   }
 }
 
-/** Inlays the coordinates in muted gold on the colour map. */
+/** Inlays the coordinates in gold on the colour map. */
 function engraveColor(canvas: HTMLCanvasElement): void {
   const ctx = canvas.getContext('2d')!;
-  ctx.fillStyle = 'rgba(190, 146, 72, 0.85)';
+  ctx.fillStyle = 'rgba(226, 180, 98, 0.95)';
   eachGlyph(ctx, canvas.width, (text, x, y) => ctx.fillText(text, x, y));
 }
 

@@ -17,8 +17,11 @@ export const ORIGIN = (VIEW - CELL * SIZE) / 2;
 /** Radius of a carved cup / well in the field. */
 export const CUP_R = 36;
 
-/** Radius of the felt dimple on a ring cell. */
+/** Radius of the highlight ring drawn around a ring cell. */
 export const RING_SPOT_R = 31;
+
+/** Outer radius of the small brass cup set into each ring cell. */
+export const BRASS_CUP_R = 21;
 
 /** Radius of one bead sphere. */
 export const BEAD_R = 12;

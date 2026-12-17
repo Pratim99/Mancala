@@ -1,7 +1,8 @@
 /**
- * Builds the static 3D board: the walnut slab with 64 carved openings, a cup
- * bowl in every opening (felt-lined for the 8 wells), gold rims on the wells,
- * the felt entry ring laid on top, and a soft contact shadow underneath.
+ * Builds the static 3D board: the walnut slab with 64 carved openings, a
+ * turned cup in every opening (enamel-lined for the 8 wells), gold bezels on
+ * the wells, the lacquered entry ring inlaid on top with a brass cup in each
+ * of its 32 side cells (compass stars in the corners), and a soft contact shadow underneath.
  *
  * Repeated parts are InstancedMeshes, so the whole static board is about ten
  * draw calls no matter how many cups it has.
@@ -10,10 +11,10 @@ import {
   ExtrudeGeometry, Group, InstancedMesh, Matrix4, Mesh, Path, PlaneGeometry, Shape,
   SphereGeometry, TorusGeometry, type BufferGeometry, type Material,
 } from 'three';
-import { FIELD_CELLS, INNER_WELLS, OUTER_WELLS, isWell, type Cell } from '../../../core';
+import { FIELD_CELLS, INNER_WELLS, OUTER_WELLS, RING_CELLS, isWell, type Cell } from '../../../core';
 import {
-  BOARD_CORNER, BOARD_HALF, BOARD_THICKNESS, CUP_DEPTH, CUP_RADIUS, CUP_SPHERE_R, FELT_THICKNESS,
-  FIELD_HALF, GRID_HALF, cellToWorld,
+  BOARD_CORNER, BOARD_HALF, BOARD_THICKNESS, BRASS_CUP_RADIUS, BRASS_RIM_HEIGHT, CUP_DEPTH, CUP_RADIUS,
+  FIELD_HALF, GRID_HALF, RING_THICKNESS, cellToWorld, hasBrassCup,
 } from './layout';
 import type { BoardMaterials } from './materials';
 
@@ -71,9 +72,9 @@ function buildSlab(mats: BoardMaterials): Mesh {
   return mesh;
 }
 
-/** The felt entry ring: a thin band between the grid edge and the field edge. */
-function buildFeltRing(mats: BoardMaterials): Mesh {
-  const shape = roundedSquare(GRID_HALF, 0.16);
+/** The lacquered entry ring: a thin band between the grid edge and the field edge. */
+function buildEntryRing(mats: BoardMaterials): Mesh {
+  const shape = roundedSquare(GRID_HALF, 0.06);
   const hole = new Path();
   hole.moveTo(-FIELD_HALF, -FIELD_HALF);
   hole.lineTo(-FIELD_HALF, FIELD_HALF);
@@ -81,20 +82,33 @@ function buildFeltRing(mats: BoardMaterials): Mesh {
   hole.lineTo(FIELD_HALF, -FIELD_HALF);
   hole.closePath();
   shape.holes.push(hole);
-  const mesh = new Mesh(layFlat(shape, FELT_THICKNESS * 0.7, FELT_THICKNESS * 0.3, FELT_THICKNESS), mats.feltRing);
+  const mesh = new Mesh(layFlat(shape, RING_THICKNESS * 0.7, RING_THICKNESS * 0.3, RING_THICKNESS), mats.ringLacquer);
   mesh.receiveShadow = true;
-  mesh.name = 'felt-ring';
+  mesh.name = 'entry-ring';
   return mesh;
 }
 
 /**
- * The bowl shape of one cup: the bottom cap of a sphere whose rim meets the
- * opening exactly at y = 0. Rendered double-sided so its inside is visible.
+ * A shallow bowl of opening `radius` and `depth`: the bottom cap of a sphere
+ * whose rim lies at y = 0 and whose lowest point is at y = -depth. Rendered
+ * double-sided so its inside is visible.
+ *
+ * Its UVs are rewritten as polar coordinates (u = angle around the centre,
+ * v = distance from the centre, 0 to 1 at the rim), so a texture painted in
+ * horizontal bands (walnut.turnedCupMaps) wraps into concentric rings.
  */
-function cupGeometry(): SphereGeometry {
-  const theta = Math.asin(CUP_RADIUS / CUP_SPHERE_R);
-  const geo = new SphereGeometry(CUP_SPHERE_R, ROUND_SEGMENTS, 10, 0, Math.PI * 2, Math.PI - theta, theta);
-  geo.translate(0, CUP_SPHERE_R - CUP_DEPTH, 0);
+export function bowlGeometry(radius: number, depth: number): SphereGeometry {
+  const sphereR = (radius ** 2 + depth ** 2) / (2 * depth);
+  const theta = Math.asin(radius / sphereR);
+  const geo = new SphereGeometry(sphereR, ROUND_SEGMENTS, 10, 0, Math.PI * 2, Math.PI - theta, theta);
+  geo.translate(0, sphereR - depth, 0);
+  const pos = geo.attributes.position;
+  const uv = geo.attributes.uv;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const z = pos.getZ(i);
+    uv.setXY(i, Math.atan2(z, x) / (2 * Math.PI) + 0.5, Math.min(1, Math.hypot(x, z) / radius));
+  }
   return geo;
 }
 
@@ -111,14 +125,32 @@ function instanceAt(geometry: BufferGeometry, material: Material, cells: readonl
   return mesh;
 }
 
-/** The gold rim around each well opening. */
+/** The gold bezel around each well opening. */
 function buildWellRims(mats: BoardMaterials): InstancedMesh {
-  const geo = new TorusGeometry(CUP_RADIUS + 0.012, 0.022, 10, ROUND_SEGMENTS);
+  const geo = new TorusGeometry(CUP_RADIUS + 0.01, 0.02, 10, ROUND_SEGMENTS);
   geo.rotateX(Math.PI / 2);
   geo.translate(0, 0.004, 0);
   const rims = instanceAt(geo, mats.gold, [...OUTER_WELLS, ...INNER_WELLS], 'well-rims');
   rims.castShadow = true;
   return rims;
+}
+
+/**
+ * The brass cups set into the 32 non-corner ring cells: a rolled rim
+ * standing on the lacquer and a shallow, darker dish inside it. Two
+ * instanced meshes.
+ */
+function buildBrassCups(mats: BoardMaterials): InstancedMesh[] {
+  const tube = BRASS_RIM_HEIGHT * 0.55;
+  const rimGeo = new TorusGeometry(BRASS_CUP_RADIUS - tube, tube, 10, ROUND_SEGMENTS);
+  rimGeo.rotateX(Math.PI / 2);
+  rimGeo.translate(0, RING_THICKNESS + BRASS_RIM_HEIGHT - tube, 0);
+  const dishGeo = bowlGeometry(BRASS_CUP_RADIUS - tube, BRASS_RIM_HEIGHT * 0.9);
+  dishGeo.translate(0, RING_THICKNESS + BRASS_RIM_HEIGHT, 0);
+  const cells = RING_CELLS.filter(hasBrassCup);
+  const rims = instanceAt(rimGeo, mats.brass, cells, 'brass-rims');
+  rims.castShadow = true;
+  return [rims, instanceAt(dishGeo, mats.brassDish, cells, 'brass-dishes')];
 }
 
 /** A soft shadow quad under the board so it does not float on the page. */
@@ -137,15 +169,16 @@ function buildContactShadow(mats: BoardMaterials): Mesh {
 export function buildBoardModel(mats: BoardMaterials): Group {
   const group = new Group();
   group.name = 'board';
-  const cup = cupGeometry();
+  const cup = bowlGeometry(CUP_RADIUS, CUP_DEPTH);
   const plainCups = FIELD_CELLS.filter((c) => !isWell(c));
   group.add(
     buildContactShadow(mats),
     buildSlab(mats),
-    buildFeltRing(mats),
+    buildEntryRing(mats),
+    ...buildBrassCups(mats),
     instanceAt(cup, mats.cupWood, plainCups, 'cups'),
-    instanceAt(cup, mats.feltCrimson, OUTER_WELLS, 'outer-wells'),
-    instanceAt(cup, mats.feltEmerald, INNER_WELLS, 'inner-wells'),
+    instanceAt(cup, mats.enamelCrimson, OUTER_WELLS, 'outer-wells'),
+    instanceAt(cup, mats.enamelEmerald, INNER_WELLS, 'inner-wells'),
     buildWellRims(mats),
   );
   return group;
