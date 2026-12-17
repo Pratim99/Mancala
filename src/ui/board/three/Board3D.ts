@@ -1,5 +1,5 @@
 /**
- * The Three.js board: a walnut slab with turned cups, a lacquered royal-blue
+ * The Three.js board: a black lacquer slab with carved cups, a lacquered royal-blue
  * entry ring with gold inlay and brass cups, and enamel wells, lit like an object on
  * a table. It implements the same BoardRenderer contract as the SVG board,
  * so the game controller drives it in exactly the same way.

@@ -1,6 +1,6 @@
 /**
  * Every material used by the 3D board, created once and shared between
- * meshes. Physically based (MeshStandard / MeshPhysical) so the oiled walnut,
+ * meshes. Physically based (MeshStandard / MeshPhysical) so the black lacquer,
  * lacquer, enamel, gold, brass and glossy beads respond to the scene lighting
  * and the room environment reflections.
  */
@@ -9,14 +9,14 @@ import {
 } from 'three';
 import { BOARD_HALF, GRID_HALF } from './layout';
 import { contactShadowTexture, ringTextures } from './textures';
-import { turnedCupMaps, walnutMaps } from './walnut';
+import { slabMaps } from './slab';
 
 /** The shared material set. */
 export interface BoardMaterials {
-  /** Oiled walnut for the slab (top carries the mitred frame and engraved coordinates). */
-  walnut: MeshPhysicalMaterial;
-  /** Turned walnut for the inside of the carved cups (concentric lathe rings). */
-  cupWood: MeshStandardMaterial;
+  /** Satin black lacquer for the slab (its top carries the engraved gold coordinates). */
+  slab: MeshPhysicalMaterial;
+  /** Black lacquer for the inside of the carved cups, a little more matte than the top. */
+  cupBlack: MeshStandardMaterial;
   /** Royal-blue lacquer with gold inlay for the entry ring. */
   ringLacquer: MeshPhysicalMaterial;
   /** Crimson enamel lining the four outer wells. */
@@ -37,8 +37,8 @@ export interface BoardMaterials {
   contactShadow: MeshBasicMaterial;
 }
 
-/** Bead colours, indexed by player (Dark, Light). */
-export const BEAD_COLORS: readonly [Color, Color] = [new Color('#1b1d26'), new Color('#f1e8d4')];
+/** Bead colours, indexed by player (Dark, Light). Dark is a deep gunmetal so it still shows on the black board. */
+export const BEAD_COLORS: readonly [Color, Color] = [new Color('#2e3240'), new Color('#f1e8d4')];
 
 /**
  * Points a texture that was painted over a square of `2 * half` world units
@@ -62,23 +62,20 @@ function enamel(color: string): MeshPhysicalMaterial {
 
 /** Paints the textures and builds every material. Call once per 3D board. */
 export function createMaterials(): BoardMaterials {
-  const wood = walnutMaps();
-  for (const tex of [wood.map, wood.normalMap, wood.roughnessMap]) fitToSquare(tex, BOARD_HALF);
-  const turned = turnedCupMaps();
+  const slab = slabMaps();
+  for (const tex of [slab.map, slab.normalMap, slab.roughnessMap]) fitToSquare(tex, BOARD_HALF);
   const ring = ringTextures();
   fitToSquare(ring.map, GRID_HALF);
   fitToSquare(ring.props, GRID_HALF);
 
   return {
-    // Oiled finish: satin rather than glossy, so only a thin, soft clearcoat on top of the wood.
-    walnut: new MeshPhysicalMaterial({
-      ...wood, normalScale: new Vector2(0.6, 0.6), roughness: 1,
-      clearcoat: 0.22, clearcoatRoughness: 0.34,
+    // Satin black lacquer under a thin clearcoat, so the board catches soft reflections.
+    slab: new MeshPhysicalMaterial({
+      ...slab, normalScale: new Vector2(0.6, 0.6), roughness: 1,
+      clearcoat: 0.5, clearcoatRoughness: 0.22,
     }),
-    // Inside the cups: matte turned walnut, with the same satin oil as the slab.
-    cupWood: new MeshStandardMaterial({
-      ...turned, normalScale: new Vector2(0.6, 0.6), roughness: 1, side: DoubleSide,
-    }),
+    // Inside the cups: the same black, more matte, so the hollows read as depth.
+    cupBlack: new MeshStandardMaterial({ color: '#141417', roughness: 0.55, side: DoubleSide }),
     ringLacquer: new MeshPhysicalMaterial({
       map: ring.map, roughnessMap: ring.props, metalnessMap: ring.props, roughness: 1, metalness: 1,
       clearcoat: 0.15, clearcoatRoughness: 0.25, envMapIntensity: 0.6,

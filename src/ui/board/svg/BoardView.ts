@@ -1,7 +1,6 @@
 /**
  * SVG rendering of the Sown board (the "Simple board" and the board
- * shown while the 3D board loads). Draws the static walnut board with its
- * mitred frame, the royal-blue lacquer ring with gold inlay and brass cups,
+ * shown while the 3D board loads). Draws the static black lacquer board, the royal-blue lacquer ring with gold inlay and brass cups,
  * turned cups and enamel wells once, then redraws the dynamic layers (ownership tints, beads, highlights,
  * direction arrows, ghost previews) on demand. It owns no game logic: it
  * reports clicks/hover through BoardHandlers and draws what it is told.
@@ -33,9 +32,6 @@ const FIELD_MIN = ORIGIN + CELL;
 const FIELD_MAX = ORIGIN + CELL * (SIZE - 1);
 const GRID_MAX = ORIGIN + CELL * SIZE;
 
-/** Inner edge of the mitred frame rails: just outside the entry ring (matches the 3D board). */
-const FRAME_INNER = ORIGIN - 3.5;
-
 /** True for the four corner cells of the ring, which carry compass stars instead of brass cups. */
 function isCornerCell(cell: Cell): boolean {
   const edge = (n: number): boolean => n === 0 || n === SIZE - 1;
@@ -56,9 +52,9 @@ export class BoardView implements BoardRenderer {
 
   /**
    * Builds the board inside `container` and wires pointer events to `handlers`.
-   * The expensive filtered artwork (wood, lacquer, cups) lives in its own SVG on
+   * The expensive filtered artwork (lacquer, cups) lives in its own SVG on
    * its own compositing layer, so redrawing beads and highlights never forces
-   * the grain and lacquer filters to run again.
+   * the lacquer filter to run again.
    */
   constructor(container: HTMLElement, private readonly handlers: BoardHandlers) {
     const staticSvg = svgEl('svg', { viewBox: `0 0 ${VIEW} ${VIEW}`, class: 'board-svg board-static', 'aria-hidden': 'true' });
@@ -87,34 +83,11 @@ export class BoardView implements BoardRenderer {
 
   // ---------------------------------------------------------------- static board
 
-  /**
-   * Draws the walnut slab like a framed board: an inner panel with its grain
-   * running left to right, four mitred frame rails whose grain runs along
-   * each side, fine dark joints at the mitres and around the panel, a
-   * bevelled outer edge and a varnish sheen.
-   */
+  /** Draws the black lacquer slab: a softly lit black panel with a bevelled outer edge. */
   private drawFrame(root: SVGSVGElement): void {
     const g = svgEl('g', { class: 'frame' }, root);
-    const clip = svgEl('clipPath', { id: 'fw-board-clip' }, g);
-    svgEl('rect', { x: 2, y: 2, width: VIEW - 4, height: VIEW - 4, rx: 10 }, clip);
-    svgEl('rect', { x: 2, y: 2, width: VIEW - 4, height: VIEW - 4, rx: 10, fill: '#5a3a25', filter: ref(DEF.wood) }, g);
-
-    // Rails: the top rail's trapezoid, turned to each side, so side grain runs vertically.
-    const rails = svgEl('g', { 'clip-path': 'url(#fw-board-clip)' }, g);
-    const f = FRAME_INNER;
-    const rail = `0,0 ${VIEW},0 ${VIEW - f},${f} ${f},${f}`;
-    for (const turn of [0, 90, 180, 270]) {
-      const side = svgEl('g', { transform: `rotate(${turn} ${VIEW / 2} ${VIEW / 2})` }, rails);
-      svgEl('polygon', { points: rail, fill: '#5a3a25', filter: ref(DEF.woodRail) }, side);
-    }
-    /** Draws a fine joint line: a dark cut with a faint lit edge beside it. */
-    const joint = (d: string): void => {
-      svgEl('path', { d, fill: 'none', stroke: '#1a0c05', 'stroke-opacity': 0.7, 'stroke-width': 1.6 }, g);
-      svgEl('path', { d, fill: 'none', stroke: '#f1c48d', 'stroke-opacity': 0.12, 'stroke-width': 0.8, transform: 'translate(0.8 0.8)' }, g);
-    };
-    joint(`M${f},${f} H${VIEW - f} V${VIEW - f} H${f} Z`);
-    joint(`M4,4 L${f},${f} M${VIEW - 4},4 L${VIEW - f},${f} M4,${VIEW - 4} L${f},${VIEW - f} M${VIEW - 4},${VIEW - 4} L${VIEW - f},${VIEW - f}`);
-
+    svgEl('rect', { x: 2, y: 2, width: VIEW - 4, height: VIEW - 4, rx: 10, fill: ref(DEF.slab) }, g);
+    svgEl('rect', { x: 2, y: 2, width: VIEW - 4, height: VIEW - 4, rx: 10, fill: ref(DEF.sheen) }, g);
     svgEl('rect', {
       x: 3.5, y: 3.5, width: VIEW - 7, height: VIEW - 7, rx: 9,
       fill: 'none', stroke: ref(DEF.frameBevel), 'stroke-width': 4,
@@ -182,7 +155,7 @@ export class BoardView implements BoardRenderer {
     }
   }
 
-  /** Draws the inner walnut field: 56 turned cups and 8 enamel wells. */
+  /** Draws the inner field: 56 carved cups and 8 enamel wells. */
   private drawField(root: SVGSVGElement): void {
     const g = svgEl('g', { class: 'field' }, root);
     // Thin shadow where the field meets the ring, so the ring reads as inlaid above it.
@@ -200,14 +173,9 @@ export class BoardView implements BoardRenderer {
     }
     const cups = svgEl('g', { filter: ref(DEF.inset) }, g);
     for (const p of plain) svgEl('circle', { cx: p.x, cy: p.y, r: CUP_R, fill: ref(DEF.cupShade) }, cups);
-    // Concentric lathe rings inside each turned cup, and the lit far rim.
-    const turning = svgEl('g', { 'pointer-events': 'none', fill: 'none' }, g);
-    for (const p of plain) {
-      for (const k of [0.3, 0.52, 0.74]) {
-        svgEl('circle', { cx: p.x, cy: p.y + 2, r: CUP_R * k, stroke: '#2a160a', 'stroke-opacity': 0.22, 'stroke-width': 1.4 }, turning);
-      }
-      svgEl('circle', { cx: p.x, cy: p.y, r: CUP_R + 0.8, stroke: ref(DEF.cupRim), 'stroke-width': 2 }, turning);
-    }
+    // The lit far rim of each cup.
+    const rims = svgEl('g', { 'pointer-events': 'none', fill: 'none' }, g);
+    for (const p of plain) svgEl('circle', { cx: p.x, cy: p.y, r: CUP_R + 0.8, stroke: ref(DEF.cupRim), 'stroke-width': 2 }, rims);
     for (const w of OUTER_WELLS) this.drawWell(g, w, DEF.enamelCrimson);
     for (const w of INNER_WELLS) this.drawWell(g, w, DEF.enamelEmerald);
   }
