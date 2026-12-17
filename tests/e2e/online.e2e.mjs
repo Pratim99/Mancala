@@ -112,13 +112,13 @@ try {
   await alice.getByRole('button', { name: 'Confirm concede match' }).click();
   await bob.getByRole('heading', { name: 'You win' }).waitFor();
   await bob.getByRole('button', { name: 'View board' }).click();
-  await bob.getByText(`You won the match: alice_${tag} conceded at 1–1. Rating +16.`).waitFor();
-  await alice.getByText(`bob_${tag} won the match: you conceded at 1–1. Rating -16.`).waitFor();
+  await bob.getByText(`You won the match: alice_${tag} conceded at 1–1. Rating +20.`).waitFor();
+  await alice.getByText(`bob_${tag} won the match: you conceded at 1–1. Rating -20.`).waitFor();
 
-  await bob.getByRole('button', { name: `bob_${tag} 1216` }).waitFor();
-  await alice.getByRole('button', { name: `alice_${tag} 1184` }).waitFor();
+  await bob.getByRole('button', { name: `bob_${tag} 1220?` }).waitFor();
+  await alice.getByRole('button', { name: `alice_${tag} 1180?` }).waitFor();
   await bob.getByRole('button', { name: 'Back to lobby' }).click();
-  await bob.getByText('Rating 1216 · 1–0–0').waitFor();
+  await bob.getByText('Rating 1220? · 1–0–0').waitFor();
 
   assert.deepEqual(pageErrors, [], 'no errors in either browser console');
   console.log('online e2e: passed');

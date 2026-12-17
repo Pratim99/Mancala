@@ -132,9 +132,13 @@ game's first name, Five Wells; the rules are the same).
   server refuses a late move, and either player's browser ends the game when the clock
   hits zero, so leaving cannot stall it.
 - **Ratings.** Only ranked matches are rated: when a match ends, both players' Elo ratings
-  change once (everyone starts at 1200, K = 32, scored on the match result) and the
-  **Leaderboard** card shows the top 10. Your rating and win–loss–draw record (of rated
-  results) are shown in the lobby.
+  change once. Everyone starts at 1200. The margin counts: a 3–0 sweep scores 1, 3–1
+  scores 0.75 and 3–2 scores 0.6, while a conceded or abandoned match scores 1 for the
+  winner. For their first 10 ranked matches a player's rating is provisional, shown with a
+  "?", and moves twice as fast (K = 40) so they reach their level quickly; after that K is
+  20. Ratings never drop below 100. The **Leaderboard** card shows the top 10 players
+  with at least 5 ranked matches. Your rating and win–loss–draw record (of rated results)
+  are shown in the lobby.
 - Online play only appears when the site was built with a backend configured (see
   [Online play: setup](#online-play-setup)); without it the rest of the game works as before.
 
@@ -176,6 +180,7 @@ sown/
 │   ├── online/             Online play, browser side (no DOM)
 │   │   ├── protocol.ts     Shared with the server: game row, requests, move parsing, replay
 │   │   ├── match.ts        Shared: best-of-5 rules (colours, points, when a match is decided)
+│   │   ├── rating.ts       Shared: Elo rules (match score by margin, K-factors, floor, provisional "?")
 │   │   ├── turnClock.ts    Shared: the chess clocks (15+10 casual, 10+5 ranked), time left, timeouts
 │   │   ├── backend.ts      OnlineBackend: accounts, profiles, leaderboard, requests, live updates
 │   │   ├── turnstile.ts    Cloudflare Turnstile: loads the script, runs the "are you human?" check
@@ -455,9 +460,13 @@ same transaction as the final move, so a match can never be left between games. 
 finished game's `next_game` points at the new one, and its live update tells both
 browsers.
 
-**Ratings.** Only ranked matches are rated. When a match is decided, `commit_game_change`
-updates both players' Elo ratings (K = 32, scored 1 / ½ / 0 on the match result) and
-win/loss/draw counts in the same transaction. Casual games are unrated. Resigning a game
+**Ratings.** Only ranked matches are rated. When a match is decided, the game function
+works out player A's score from the margin (`matchScore` in `src/online/rating.ts`) and
+`commit_game_change` passes it to `rate_match`, which updates both players' Elo ratings,
+each with their own K-factor (40 while provisional, 20 after 10 matches), keeps them at
+or above 100, records both changes in `rating_history`, and updates win/loss/draw counts,
+all in the same transaction. `rating.ts` holds the rules and constants; the SQL repeats
+the K-factors and floor, so change both together. Casual games are unrated. Resigning a game
 gives the opponent that game; conceding a match gives them the match.
 
 **In the browser.** `OnlineCoordinator` owns the session and the current game; the

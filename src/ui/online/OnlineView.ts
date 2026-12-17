@@ -9,6 +9,7 @@ import {
   MATCH_GAMES, formatPoints, matchOutcome, otherRole, roleOnSide, type GameMode, type MatchRole, type OnlineMatch,
 } from '../../online/match';
 import { USERNAME_PATTERN, type OnlineGame, type Profile } from '../../online/protocol';
+import { LEADERBOARD_MIN_MATCHES, PROVISIONAL_MATCHES, formatRating, isProvisional } from '../../online/rating';
 import { TIME_CONTROLS, describeTimeControl, formatClock } from '../../online/turnClock';
 import type { CaptchaStatus } from '../../online/turnstile';
 import { clearChildren, htmlEl } from '../dom';
@@ -318,7 +319,7 @@ export class OnlineView {
     const p = model.profile;
     const who = htmlEl('div', { class: 'flex items-baseline justify-between gap-2' }, [
       htmlEl('span', { class: 'text-lg font-semibold text-ink' }, [p?.username ?? '…']),
-      htmlEl('span', { class: 'text-sm text-ink-dim tabular-nums' }, [p ? `Rating ${p.rating} · ${record(p)}` : '']),
+      htmlEl('span', { class: 'text-sm text-ink-dim tabular-nums' }, [p ? `Rating ${ratingOf(p)} · ${record(p)}` : '']),
     ]);
 
     const side = htmlEl('select', { name: 'side', class: SELECT }, [
@@ -383,7 +384,7 @@ export class OnlineView {
           htmlEl('span', { class: side === p ? 'text-gold-hi' : 'text-ink' }, [side === p ? `${name} (you)` : name]),
         ]),
         htmlEl('span', { class: 'text-ink-faint tabular-nums' }, [
-          profile ? `${PLAYER_NAMES[p]} · ${profile.rating}${delta !== null ? ` (${delta >= 0 ? '+' : ''}${delta})` : ''}` : PLAYER_NAMES[p],
+          profile ? `${PLAYER_NAMES[p]} · ${ratingOf(profile)}${delta !== null ? ` (${delta >= 0 ? '+' : ''}${delta})` : ''}` : PLAYER_NAMES[p],
         ]),
         clock,
       ]);
@@ -467,7 +468,7 @@ export class OnlineView {
   showLeaderboard(top: Profile[], meId: string | null): void {
     clearChildren(this.board);
     if (top.length === 0) {
-      this.board.append(htmlEl('li', { class: 'text-ink-faint' }, ['No ranked games yet. Be the first!']));
+      this.board.append(htmlEl('li', { class: 'text-ink-faint' }, [`Players appear here after ${LEADERBOARD_MIN_MATCHES} ranked matches. Be the first!`]));
       return;
     }
     top.forEach((p, i) => {
@@ -477,7 +478,7 @@ export class OnlineView {
         htmlEl('span', { class: 'text-ink-faint' }, [String(i + 1)]),
         htmlEl('span', { class: 'truncate' }, [p.username]),
         htmlEl('span', { class: 'text-ink-faint' }, [record(p)]),
-        htmlEl('span', { class: 'text-right' }, [String(p.rating)]),
+        htmlEl('span', { class: 'text-right', title: ratingTitle(p) }, [ratingOf(p)]),
       ]));
     });
   }
@@ -558,6 +559,18 @@ export class OnlineView {
       resume,
     ]);
   }
+}
+
+/** A player's rating for display, with "?" while it is provisional. */
+function ratingOf(p: Profile): string {
+  return formatRating(p.rating, p.games_played);
+}
+
+/** Hover text explaining a provisional rating, or nothing once it is established. */
+function ratingTitle(p: Profile): string {
+  return isProvisional(p.games_played)
+    ? `Provisional: settles after ${PROVISIONAL_MATCHES} ranked matches (${p.games_played} so far)`
+    : '';
 }
 
 /** "3–1–0" style win–loss–draw record. */

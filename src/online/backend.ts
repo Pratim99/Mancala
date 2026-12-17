@@ -11,6 +11,7 @@ import { authReturnUrl, readAuthRedirect, type AuthRedirect } from './authRedire
 import type { OnlineConfig } from './config';
 import type { OnlineMatch } from './match';
 import type { GameErrorCode, GameRequest, GameResponse, OnlineGame, Profile } from './protocol';
+import { LEADERBOARD_MIN_MATCHES } from './rating';
 
 /** The signed-in account. */
 export interface AuthUser {
@@ -325,10 +326,10 @@ class SupabaseBackend implements OnlineBackend {
     readError(error);
   }
 
-  /** Reads the top of the leaderboard. */
+  /** Reads the top of the leaderboard: players with at least LEADERBOARD_MIN_MATCHES rated matches. */
   async leaderboard(limit: number): Promise<Profile[]> {
     const { data, error } = await this.client.from('profiles').select('*')
-      .gt('games_played', 0).order('rating', { ascending: false }).limit(limit);
+      .gte('games_played', LEADERBOARD_MIN_MATCHES).order('rating', { ascending: false }).limit(limit);
     readError(error);
     return (data ?? []) as Profile[];
   }

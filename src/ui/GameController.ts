@@ -474,7 +474,7 @@ export class GameController implements OnlineBoard {
   }
 
   /** Updates the header's account button (OnlineBoard). */
-  showAccount(name: string | null, rating?: number): void {
+  showAccount(name: string | null, rating?: string): void {
     this.panel.setAccount(name, rating);
   }
 
