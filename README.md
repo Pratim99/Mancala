@@ -15,7 +15,7 @@ glossy and cast shadows into the cups, and sowing is animated like a hand droppi
 bead per cup. A lighter **Simple** (flat SVG) board is one click away, and is used
 automatically where 3D isn't available.
 
-**Play it now:** https://sown-7ih.pages.dev
+**Play it now:** https://wellssown.com
 
 ## Quick start
 
@@ -48,7 +48,7 @@ because the computer opponent runs in a module Web Worker.
 **The old GitHub Pages address.** The game used to live at `https://pratim99.github.io/Sown/`.
 Once it deploys to Cloudflare, each deploy replaces that copy with a small "Sown has moved"
 page (`deploy/redirectPage.ts`, written by `scripts/build-redirect.mjs`) instead of an
-outdated game. It forwards to the Cloudflare address at once and keeps the query string and
+outdated game. It forwards to the game's address (`https://wellssown.com`, see [Domain](#domain-wellssowncom)) at once and keeps the query string and
 fragment, so old bookmarks, invite links (`?game=CODE`) and links in emails sent before
 the move all still work; it is also served for every other old path, tells search engines
 the new address, and works without JavaScript.
@@ -552,8 +552,9 @@ Supabase Auth adds its own per-IP limits on sign-ups, sign-ins and emails.
    `https://xxxx.supabase.co`) and the database password you chose.
 2. In Supabase, open *Account > Access Tokens* and create a token for GitHub Actions.
 3. In Supabase *Authentication > URL Configuration*, set **Site URL** to the game's address
-   (`https://sown-7ih.pages.dev`) and add `https://sown-7ih.pages.dev/**` under **Redirect
-   URLs** (password reset and confirmation links may only return to listed addresses).
+   (`https://wellssown.com`) and add `https://wellssown.com/**`, `https://www.wellssown.com/**`
+   and `https://sown-7ih.pages.dev/**` under **Redirect URLs** (password reset and
+   confirmation links may only return to listed addresses).
    Then set up an email provider (next section): Supabase's built-in sender only
    delivers to members of your Supabase team, two emails an hour, so password reset
    emails would not reach players without it. Until it is set up, keep **Confirm email**
@@ -624,8 +625,8 @@ doesn't appear. Google's console is at https://console.cloud.google.com.
 4. **Audience > Publish app**, so anyone with a Google account can sign in (while it is
    "Testing", only the test users you list can).
 5. **Clients > Create client**: type **Web application**, name `Sown web`.
-   - **Authorized JavaScript origins**: `https://sown-7ih.pages.dev` (plus any custom
-     domain later).
+   - **Authorized JavaScript origins**: `https://wellssown.com`, `https://www.wellssown.com`
+     and `https://sown-7ih.pages.dev`.
    - **Authorized redirect URIs**: `https://nsbgnsejongnvenuugcr.supabase.co/auth/v1/callback`
      (the callback URL that Supabase's Google page shows).
    Create, then copy the **Client ID** and **Client secret**.
@@ -646,8 +647,8 @@ One-time steps for the repository owner. Until steps 4 and 5 are done the site k
 deploying to GitHub Pages, and until steps 1 to 3 are done sign-in has no human check.
 
 1. Create a free Cloudflare account. In the dashboard open **Turnstile > Add widget**:
-   name it "Sown", add the hostnames the game is served from (`sown-7ih.pages.dev`,
-   `localhost` for development, and any custom domain), choose
+   name it "Sown", add the hostnames the game is served from (`wellssown.com`,
+   `www.wellssown.com`, `sown-7ih.pages.dev`, and `localhost` for development), choose
    **Managed** mode, and create it. Note the **site key** and the **secret key**.
 2. In Supabase, open *Authentication > Attack Protection* (Bot and Abuse Protection), turn
    on **Enable CAPTCHA protection**, choose **Turnstile**, paste the **secret key** and save.
@@ -664,9 +665,45 @@ deploying to GitHub Pages, and until steps 1 to 3 are done sign-in has no human 
 7. In Supabase *Authentication > URL Configuration*, set **Site URL** to the new address
    and add it under **Redirect URLs**, so confirmation emails link to the right place.
 
-Later, a custom domain can be added under *Workers & Pages > sown > Custom domains*
-(add it to the Turnstile widget's hostnames too). With the domain on Cloudflare, its
-dashboard also offers WAF and rate-limiting rules in front of the whole site.
+With the domain on Cloudflare, its dashboard also offers WAF and rate-limiting rules in
+front of the whole site.
+
+### Domain: wellssown.com
+
+The game's home is `https://wellssown.com` (registered with Cloudflare Registrar). The
+Pages address `https://sown-7ih.pages.dev` keeps serving the same site, so links to it
+still work. In the repository the address appears in:
+
+- `index.html`: the canonical link, so search engines list `wellssown.com` and not the
+  `pages.dev` copy.
+- `.github/workflows/deploy.yml`: `SITE_URL` is where the old GitHub Pages address forwards
+  to. It is the repository variable `SITE_URL` when set, otherwise `https://wellssown.com`.
+- `supabase/config.jsonc`: the local stack's allowed return addresses, kept in step with
+  the hosted project.
+
+Nothing else needs it: the security headers only allow `'self'`, and sign-in links return
+to whatever address the player is on. Signed-in sessions and saved settings belong to one
+address, so a player who moves from `pages.dev` to `wellssown.com` signs in once more.
+
+One-time steps for the repository owner, all in dashboards:
+
+1. Cloudflare, *Workers & Pages > sown > Custom domains > Set up a custom domain*: add
+   `wellssown.com`, then again for `www.wellssown.com`. Because the domain's DNS is on
+   Cloudflare, the records and certificate are created for you; wait until both show
+   **Active**.
+2. Cloudflare, *wellssown.com > Rules > Redirect Rules > Create rule > Templates >
+   Redirect from WWW to Root*, status 301, preserve query string. One address means one
+   sign-in and one set of saved settings for each player.
+3. Supabase *Authentication > URL Configuration*: **Site URL** `https://wellssown.com`;
+   **Redirect URLs** `https://wellssown.com/**`, `https://www.wellssown.com/**`, keeping
+   `https://sown-7ih.pages.dev/**`.
+4. Google Cloud console, *Google Auth Platform > Clients > Sown web*: add
+   `https://wellssown.com` and `https://www.wellssown.com` to **Authorized JavaScript
+   origins** (keep the `pages.dev` one; the redirect URI stays the Supabase callback).
+   Optional: under *Branding*, set the home page to `https://wellssown.com` and add
+   `wellssown.com` as an authorized domain.
+5. Cloudflare, *Turnstile > Sown > Settings > Hostname management*: add `wellssown.com`
+   and `www.wellssown.com`.
 
 **Local development with Turnstile.** Leave `VITE_TURNSTILE_SITE_KEY` empty to skip the
 check (the local Supabase stack has captcha off). To see the widget locally, use

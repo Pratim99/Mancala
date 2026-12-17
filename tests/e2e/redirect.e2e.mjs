@@ -14,7 +14,7 @@ import { execFileSync } from 'node:child_process';
 import { chromium } from 'playwright';
 
 const OLD = 'https://pratim99.github.io/Sown/';
-const NEW = 'https://sown-7ih.pages.dev/';
+const NEW = 'https://wellssown.com/';
 const dir = mkdtempSync(join(tmpdir(), 'sown-redirect-'));
 execFileSync(process.execPath, ['scripts/build-redirect.mjs', NEW, dir]);
 const index = readFileSync(join(dir, 'index.html'), 'utf8');
