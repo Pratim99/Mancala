@@ -85,12 +85,17 @@
       bg-night/75 px-[clamp(12px,2vw,28px)] backdrop-blur-xl;
   }
 
-  /* Board column: a square that fits beside the panel on wide screens (leaving room for the bar and toolbar). */
+  /*
+   * Board column: the largest square that fits. On wide screens it fills the space left of the
+   * panel (which sits against the right edge) up to the window height under the top bar; the
+   * board-style toolbar lives at the top of the panel so it takes no height from the board.
+   */
   .board-wrap {
-    --pad: clamp(12px, 2.4vh, 32px);
-    --tools: 52px;
+    --pad: clamp(12px, 2vh, 24px);
     --bar: 56px;
-    width: min(calc(100vh - var(--bar) - 2 * var(--pad) - var(--tools)), calc(100vw - 360px - 3 * clamp(16px, 2.5vw, 40px)));
+    --gutter: clamp(12px, 2vw, 32px);
+    --gap: clamp(16px, 2.5vw, 40px);
+    width: min(calc(100vh - var(--bar) - 2 * var(--pad)), calc(100vw - 360px - 2 * var(--gutter) - var(--gap)));
     min-width: 280px;
     position: sticky;
     top: calc(var(--bar) + var(--pad));
@@ -98,7 +103,7 @@
   @media (max-width: 860px) {
     .board-wrap {
       position: static;
-      width: min(100%, calc(100vh - 96px), 720px);
+      width: min(100%, calc(100vh - 80px), 760px);
     }
   }
 
