@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import { redirectPage, redirectTarget } from '../../deploy/redirectPage';
 
-const TARGET = 'https://sown-7ih.pages.dev';
+const TARGET = 'https://wellssown.com';
 
 describe('redirectTarget', () => {
   it('accepts an https address and drops any query or fragment', () => {
@@ -15,7 +15,7 @@ describe('redirectTarget', () => {
   });
 
   it('refuses anything but an absolute https address', () => {
-    expect(() => redirectTarget('http://sown-7ih.pages.dev')).toThrow(/https/);
+    expect(() => redirectTarget('http://wellssown.com')).toThrow(/https/);
     expect(() => redirectTarget('javascript:alert(1)')).toThrow(/https/);
     expect(() => redirectTarget('/relative')).toThrow();
   });

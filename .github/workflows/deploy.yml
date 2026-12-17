@@ -6,12 +6,14 @@
 #      up, otherwise to GitHub Pages as before;
 #   4. redirect: with Cloudflare, the old GitHub Pages address
 #      (pratim99.github.io/Sown) gets a "Sown has moved" page that forwards
-#      every old link, invite codes and email links included, to Cloudflare.
+#      every old link, invite codes and email links included, to SITE_URL
+#      (https://wellssown.com unless the SITE_URL variable says otherwise).
 #
 # Repository settings used (Settings > Secrets and variables > Actions):
 #   Variables: SUPABASE_PROJECT_REF, VITE_SUPABASE_URL, VITE_SUPABASE_ANON_KEY,
 #              VITE_TURNSTILE_SITE_KEY, CLOUDFLARE_ACCOUNT_ID,
-#              CLOUDFLARE_PAGES_PROJECT (optional, default "sown")
+#              CLOUDFLARE_PAGES_PROJECT (optional, default "sown"),
+#              SITE_URL (optional, default "https://wellssown.com")
 #   Secrets:   SUPABASE_ACCESS_TOKEN, SUPABASE_DB_PASSWORD, CLOUDFLARE_API_TOKEN
 # Without the Supabase settings the site still deploys, with online play hidden.
 name: Deploy
@@ -163,7 +165,9 @@ jobs:
         uses: actions/deploy-pages@v4
 
   # Replaces the stale GitHub Pages copy with a page that forwards to the
-  # Cloudflare address, so old bookmarks and shared links keep working.
+  # game's address, so old bookmarks and shared links keep working. That is the
+  # custom domain (variable SITE_URL, default https://wellssown.com); the
+  # pages.dev address serves the same site.
   github-pages-redirect:
     needs: cloudflare
     runs-on: ubuntu-latest
@@ -175,7 +179,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: node scripts/build-redirect.mjs "${{ needs.cloudflare.outputs.url }}" redirect
+      - run: node scripts/build-redirect.mjs "$SITE_URL" redirect
+        env:
+          SITE_URL: ${{ vars.SITE_URL || 'https://wellssown.com' }}
       - uses: actions/upload-pages-artifact@v3
         with:
           path: redirect
