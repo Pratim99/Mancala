@@ -89,8 +89,13 @@ game's first name, Five Wells; the rules are the same).
 ### Playing online
 
 - Press **Sign in to play online** under the title (or choose the **Online** mode), then sign
-  in or create an account (email, password, username). Once signed in, that button shows
-  your username and rating and takes you back to your online lobby.
+  in or create an account (email, password, username), or press **Continue with Google**.
+  Once signed in, that button shows your username and rating and takes you back to your
+  online lobby.
+- **Google accounts** choose their public username the first time (or keep the
+  `player_…` name they were given). Your Google name is never shown to other players
+  unless you type it in yourself. The Google button appears only when Google sign-in is
+  turned on in the Supabase project (see [Google sign-in: setup](#google-sign-in-setup)).
 - **Forgot your password?** under the sign-in form emails you a reset link. The link opens
   the game signed in and asks for a new password (typed twice) before anything else; then
   you are back in your lobby. Each link works once and expires after an hour. **Cancel and
@@ -224,18 +229,21 @@ sown/
     │   ├── turnClock.test.ts   Chess clocks: charging, increments, late moves, timeout claims
     │   ├── turnstile.test.ts   The human check: tokens, single use, expiry, script loading
     │   ├── passwordReset.test.ts  Reading email-link results, friendly auth error messages
+    │   ├── googleSignIn.test.ts   When a signed-in account still has to choose a username
     │   ├── memoryStore.ts      In-memory GameStore used by the unit tests
     │   ├── memoryRateLimiter.ts  In-memory RateLimiter with a controllable clock
     │   ├── supabase.integration.test.ts  Full online game against a real Supabase stack
     │   ├── security.integration.test.ts  Private invite codes, deleted accounts, bad ids
     │   ├── turnClock.integration.test.ts  Clocks charged and enforced by the real database
     │   ├── rankedMatch.integration.test.ts  A whole ranked match, rated once, on the real stack
-    │   └── passwordReset.integration.test.ts  Real reset email, single-use link, new password works
+    │   ├── passwordReset.integration.test.ts  Real reset email, single-use link, new password works
+    │   └── googleSignIn.integration.test.ts   Google is offered, the redirect to Google, choosing a username
     ├── deploy/
     │   └── headers.test.ts     The generated security headers allow exactly what the build uses
     ├── e2e/
     │   ├── online.e2e.mjs      Two browsers play a ranked match through the real UI
-    │   └── passwordReset.e2e.mjs  Forgot password, real email, new password, through the real UI
+    │   ├── passwordReset.e2e.mjs  Forgot password, real email, new password, through the real UI
+    │   └── googleSignIn.e2e.mjs   Google button up to Google's door; a Google account picks its username
     ├── bench.test.ts       Optional match benchmark (BENCH=1)
     ├── ttbench.test.ts     Optional search-speed benchmark (BENCH=1)
     └── helpers.ts          Test helpers to build positions and play games
@@ -456,6 +464,20 @@ the address, which is explained in plain words and then removed from the address
 Supabase limits how often one address can ask (once a minute) and how many emails the
 project sends per hour.
 
+**Google sign-in.** Also run by Supabase Auth. When the lobby connects it reads the
+project's public auth settings (`/auth/v1/settings`), and shows **Continue with Google**
+only if Google is turned on there, so no extra build setting is needed.
+`signInWithOAuth` sends the page to Supabase, which sends it on to Google; after the player
+picks their Google account, Google returns to Supabase, which returns to the game with a
+session in the address, exactly like an email link. The first Google sign-in creates the
+account and, through the same database trigger as email sign-ups, a profile named
+`player_` plus 8 characters of the account id. An account whose provider isn't email and
+whose metadata has no `username` (`authUserOf` in `backend.ts`) is shown only the
+*choose your username* form until it saves one; the name is written to the profile and to
+the account's metadata, so it is asked once. If a Google account uses the same verified
+email as an existing account, Supabase links the two. Turnstile doesn't apply here: Google
+does its own bot checks.
+
 **Sharing the rules engine.** `scripts/build-functions.mjs` bundles `server/functions/game.ts`
 together with `src/core` and supabase-js into one file for Supabase's Deno runtime, so the
 server and the browser run the identical rules.
@@ -568,12 +590,43 @@ Accounts created locally need no email confirmation. With the stack and `npm run
   SUPABASE_TEST_MAILPIT_URL=http://127.0.0.1:54324 npx vitest run tests/online`. Emails the
   local stack sends never leave your machine; they land in its inbox (Mailpit) at
   http://127.0.0.1:54324, where the password reset tests read them.
-- End-to-end tests through the real UI (a ranked match between two browsers, and a
-  password reset): `npm run test:e2e`
+- End-to-end tests through the real UI (a ranked match between two browsers, a password
+  reset, and Google sign-in up to Google's page): `npm run test:e2e` (the Google test also
+  needs `SUPABASE_TEST_SERVICE_KEY`)
 
 Both also run automatically on every pull request (`.github/workflows/test.yml`), against a
 fresh local Supabase stack. In CI the integration test is required, so it fails instead of
 skipping if the stack's settings are missing. Nothing in these tests is mocked.
+
+### Google sign-in: setup
+
+One-time steps for the repository owner. Until they are done the Google button simply
+doesn't appear. Google's console is at https://console.cloud.google.com.
+
+1. Create a Google Cloud project (top bar > project picker > **New project**, e.g. "Sown").
+2. Open **Google Auth Platform** (search for it in the top bar) and click **Get started**:
+   app name `Sown`, your support email, audience **External**, your contact email. Finish.
+3. **Data Access > Add or remove scopes**: tick `openid`, `.../auth/userinfo.email` and
+   `.../auth/userinfo.profile`. Save. (These are not "sensitive" scopes, so no Google
+   review is needed for them.)
+4. **Audience > Publish app**, so anyone with a Google account can sign in (while it is
+   "Testing", only the test users you list can).
+5. **Clients > Create client**: type **Web application**, name `Sown web`.
+   - **Authorized JavaScript origins**: `https://sown-7ih.pages.dev` (plus any custom
+     domain later).
+   - **Authorized redirect URIs**: `https://nsbgnsejongnvenuugcr.supabase.co/auth/v1/callback`
+     (the callback URL that Supabase's Google page shows).
+   Create, then copy the **Client ID** and **Client secret**.
+6. In Supabase, *Authentication > Sign In / Providers > Google*: turn it on, paste the
+   Client ID and Client secret, save.
+7. Optional: **Branding** in Google's console adds a logo and links to your home page and
+   privacy policy on the consent screen. Google reviews branding, which takes a few days;
+   sign-in works meanwhile (the screen shows the Supabase project address instead).
+
+No GitHub variable or redeploy is needed: the game asks Supabase which sign-in methods are
+on. The local stack (`supabase/config.jsonc`) has Google on with a placeholder client, so
+the tests can check everything up to Google's own page; a real Google sign-in needs real
+credentials.
 
 ### Cloudflare: setup
 
@@ -616,4 +669,4 @@ This is a playtesting build. Ideas for later:
 - Saving and loading games, or sharing a position as text
 - A stronger AI (Monte Carlo tree search or a learned evaluation)
 - Online: matchmaking (play a random opponent of similar rating) and spectating
-- Online: sign in with Google or GitHub
+- Online: sign in with GitHub or Apple

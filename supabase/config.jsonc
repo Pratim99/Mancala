@@ -384,6 +384,18 @@
     // `discord`, `facebook`, `github`, `gitlab`, `google`, `keycloak`, `linkedin_oidc`, `notion`, `twitch`,
     // `twitter`, `x`, `slack_oidc`, `spotify`, `workos`, `zoom`.
     "external": {
+      // Google sign-in. The hosted project's Google settings live in the Supabase dashboard
+      // (Authentication > Sign In / Providers > Google; see README, "Google sign-in: setup"),
+      // since `db push` never sends this file. Locally it is on with a placeholder client so
+      // the tests can check the redirect to Google; it cannot complete a real Google sign-in.
+      "google": {
+        "enabled": true,
+        "client_id": "sown-local-test.apps.googleusercontent.com",
+        "secret": "local-test-placeholder-not-a-secret",
+        "redirect_uri": "",
+        "url": "",
+        "skip_nonce_check": false
+      },
       "apple": {
         "enabled": false,
         "client_id": "",

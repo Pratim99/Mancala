@@ -6,7 +6,7 @@
  * implementation below is created with a dynamic import, so supabase-js
  * (about 50 KB gzipped) is downloaded only when a player opens online play.
  */
-import type { SupabaseClient } from '@supabase/supabase-js';
+import type { Session, SupabaseClient } from '@supabase/supabase-js';
 import { authReturnUrl, readAuthRedirect, type AuthRedirect } from './authRedirect';
 import type { OnlineConfig } from './config';
 import type { OnlineMatch } from './match';
@@ -16,6 +16,30 @@ import type { GameErrorCode, GameRequest, GameResponse, OnlineGame, Profile } fr
 export interface AuthUser {
   id: string;
   email: string | null;
+  /**
+   * True for an account made through Google that has not chosen a username
+   * yet. Its profile starts with a placeholder ("player_1a2b3c4d"); the
+   * player's Google name is never published without asking.
+   */
+  needsUsername: boolean;
+}
+
+/** The sign-in methods turned on in the Supabase project, besides email and password. */
+export interface AuthProviders {
+  google: boolean;
+}
+
+/** Builds the AuthUser for a session's user, or null when signed out. */
+export function authUserOf(session: Pick<Session, 'user'> | null): AuthUser | null {
+  const user = session?.user;
+  if (!user) return null;
+  const provider = (user.app_metadata as { provider?: unknown } | undefined)?.provider;
+  const username = (user.user_metadata as { username?: unknown } | undefined)?.username;
+  return {
+    id: user.id,
+    email: user.email ?? null,
+    needsUsername: provider !== undefined && provider !== 'email' && typeof username !== 'string',
+  };
 }
 
 /** A failed online request, with a message fit to show the player. */
@@ -43,6 +67,18 @@ export interface OnlineBackend {
   signIn(email: string, password: string, captchaToken?: string): Promise<void>;
   /** Signs out on this device. */
   signOut(): Promise<void>;
+  /** Which other sign-in methods (Google) the project has turned on. Never rejects: on failure, none. */
+  providers(): Promise<AuthProviders>;
+  /**
+   * Leaves for Google's sign-in page. Google sends the player back to this
+   * page, signed in (a new account is created on first use).
+   */
+  signInWithGoogle(): Promise<void>;
+  /**
+   * Sets the signed-in player's username and records that they chose it
+   * (ends `needsUsername`). Rejects with 'conflict' when the name is taken.
+   */
+  chooseUsername(username: string): Promise<void>;
   /**
    * Emails a password reset link to `email` (plus the Turnstile token when
    * bot protection is on). Resolves the same way whether or not an account
@@ -156,7 +192,7 @@ class SupabaseBackend implements OnlineBackend {
     let resolveReady: () => void = () => {};
     this.ready = new Promise((r) => { resolveReady = r; });
     client.auth.onAuthStateChange((event, session) => {
-      const next = session?.user ? { id: session.user.id, email: session.user.email ?? null } : null;
+      const next = authUserOf(session);
       this.accessToken = session?.access_token ?? null;
       let changed = next?.id !== this.current?.id;
       this.current = next;
@@ -218,6 +254,32 @@ class SupabaseBackend implements OnlineBackend {
     const { error } = await this.client.auth.signOut({ scope: 'local' });
     this.recovering = false;
     authError(error);
+  }
+
+  /** Reads the project's public auth settings (which providers are on). */
+  async providers(): Promise<AuthProviders> {
+    try {
+      const res = await fetch(`${this.config.url}/auth/v1/settings`, { headers: { apikey: this.config.anonKey } });
+      const body = (await res.json()) as { external?: { google?: unknown } };
+      return { google: res.ok && body.external?.google === true };
+    } catch {
+      return { google: false };
+    }
+  }
+
+  /** Starts Google sign-in; supabase-js navigates the page to Google. */
+  async signInWithGoogle(): Promise<void> {
+    const redirectTo = typeof location === 'undefined' ? undefined : authReturnUrl(location.href);
+    const { error } = await this.client.auth.signInWithOAuth({ provider: 'google', options: { redirectTo } });
+    authError(error);
+  }
+
+  /** Renames the profile, then marks the name as chosen in the account's metadata. */
+  async chooseUsername(username: string): Promise<void> {
+    await this.rename(username);
+    const { data, error } = await this.client.auth.updateUser({ data: { username } });
+    authError(error);
+    if (data.user && this.current?.id === data.user.id) this.current = authUserOf({ user: data.user });
   }
 
   /** Asks Supabase to email a reset link that returns to this page. */
