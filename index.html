@@ -11,12 +11,16 @@
   </head>
   <body>
     <header id="topbar" class="topbar"></header>
-    <main class="flex min-h-[calc(100vh-56px)] flex-col items-center justify-center gap-[clamp(16px,2.5vw,40px)] px-[clamp(12px,2vw,32px)] py-[clamp(12px,2.4vh,32px)] min-[861px]:flex-row min-[861px]:items-start">
-      <div class="board-wrap">
-        <div id="board" class="relative aspect-square w-full"></div>
-        <div id="board-tools" class="mt-3 h-10"></div>
+    <main class="flex min-h-[calc(100vh-56px)] flex-col items-center gap-[clamp(16px,2.5vw,40px)] px-[clamp(12px,2vw,32px)] py-[clamp(12px,2vh,24px)] min-[861px]:flex-row min-[861px]:items-start">
+      <div class="flex w-full min-w-0 justify-center min-[861px]:flex-1">
+        <div class="board-wrap">
+          <div id="board" class="relative aspect-square w-full"></div>
+        </div>
       </div>
-      <aside id="panel" class="flex w-full max-w-[720px] flex-col gap-3 min-[861px]:w-[360px] min-[861px]:flex-none" aria-label="Game panel"></aside>
+      <aside class="flex w-full max-w-[720px] flex-col gap-3 min-[861px]:w-[360px] min-[861px]:flex-none" aria-label="Game panel">
+        <div id="board-tools"></div>
+        <div id="panel" class="flex flex-col gap-3"></div>
+      </aside>
     </main>
     <script type="module" src="/src/main.ts"></script>
   </body>

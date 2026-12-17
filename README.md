@@ -79,7 +79,7 @@ game's first name, Five Wells; the rules are the same).
 
 - **Mode:** pick *2 players* (pass and play on one screen), *vs Computer* (then choose
   your side and a level: easy, medium, hard) or *Online* (see below). Settings are remembered.
-- **Board style** (toolbar under the board): *3D* or *Simple*. In 3D, **Top view** looks
+- **Board style** (toolbar at the top of the side panel): *3D* or *Simple*. In 3D, **Top view** looks
   straight down so bead counts read like the flat board, and **Tilted view** returns to the
   table view. With a mouse you can also drag to tilt and turn the board and scroll to zoom.
   On touch screens dragging scrolls the page instead, so use the view button. The choice is
@@ -142,7 +142,7 @@ game's first name, Five Wells; the rules are the same).
 
 ```
 sown/
-├── index.html              Page shell: board, board toolbar and panel containers
+├── index.html              Page shell: top bar, board (as large as the window allows), panel with board toolbar
 ├── vite.config.ts          Build: Tailwind plugin, worker format, relative base path
 ├── .env.example            Online settings for local development (copy to .env.local)
 ├── deploy/

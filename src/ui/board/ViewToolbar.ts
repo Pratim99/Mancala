@@ -1,8 +1,10 @@
 /**
- * The small toolbar under the board: a "3D / Simple" board switch, a
- * "Top view / Tilted view" camera button for the 3D board, and a status note
- * (shown while the 3D board loads or after it falls back). Uses the shared
- * `seg` and `btn-ghost` components from styles/main.css; it raises intents and never touches the boards itself.
+ * The small board toolbar, at the top of the side panel so it takes no
+ * height from the board: a "3D / Simple" board switch, a "Top view / Tilted
+ * view" camera button for the 3D board, and a status note (shown while the 3D
+ * board loads or after it falls back). Uses the shared `seg` and `btn-ghost`
+ * components from styles/main.css; it raises intents and never touches the
+ * boards itself.
  */
 import { htmlEl } from '../dom';
 import type { BoardMode } from './BoardSwitcher';
