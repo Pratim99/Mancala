@@ -1,20 +1,20 @@
 /**
  * SVG rendering of the Sown board (the "Simple board" and the board
- * shown while the 3D board loads). Draws the static walnut board,
- * royal-blue felt ring with gold embroidery, carved cups and felt-lined wells
- * once, then redraws the dynamic layers (ownership tints, beads, highlights,
+ * shown while the 3D board loads). Draws the static walnut board with its
+ * mitred frame, the royal-blue lacquer ring with gold inlay and brass cups,
+ * turned cups and enamel wells once, then redraws the dynamic layers (ownership tints, beads, highlights,
  * direction arrows, ghost previews) on demand. It owns no game logic: it
  * reports clicks/hover through BoardHandlers and draws what it is told.
  */
 import {
   DIRECTIONS, INNER_WELLS, OUTER_WELLS, PLAYER_NAMES, RING_CELLS, SIZE,
-  cellAt, cellName, cloneState, isRing, isWell, ownerOf, sowPath,
+  cellAt, cellName, cloneState, colOf, isRing, isWell, ownerOf, rowOf, sowPath,
   type Cell, type GameState, type Player, type SowMove,
 } from '../../../core';
 import { GAME_NAME } from '../../../brand';
 import { clearChildren, sleep, svgEl } from '../../dom';
 import {
-  BEAD_R, CELL, CUP_R, MAX_DRAWN_BEADS, ORIGIN, RING_SPOT_R, VIEW,
+  BEAD_R, BRASS_CUP_R, CELL, CUP_R, MAX_DRAWN_BEADS, ORIGIN, RING_SPOT_R, VIEW,
   beadOffsets, cellCenter, cellCorner, type Point,
 } from '../geometry';
 import {
@@ -28,10 +28,19 @@ const DROP_MS = 120;
 /** Field files a..h for the engraved coordinates. */
 const FILES = 'abcdefgh';
 
-/** Inner edge of the felt ring band and outer edge of the field, in user units. */
+/** Inner edge of the entry ring band and outer edge of the field, in user units. */
 const FIELD_MIN = ORIGIN + CELL;
 const FIELD_MAX = ORIGIN + CELL * (SIZE - 1);
 const GRID_MAX = ORIGIN + CELL * SIZE;
+
+/** Inner edge of the mitred frame rails: just outside the entry ring (matches the 3D board). */
+const FRAME_INNER = ORIGIN - 3.5;
+
+/** True for the four corner cells of the ring, which carry compass stars instead of brass cups. */
+function isCornerCell(cell: Cell): boolean {
+  const edge = (n: number): boolean => n === 0 || n === SIZE - 1;
+  return edge(rowOf(cell)) && edge(colOf(cell));
+}
 
 /** Renders the board into an SVG and keeps references to its dynamic layers. */
 export class BoardView implements BoardRenderer {
@@ -47,15 +56,15 @@ export class BoardView implements BoardRenderer {
 
   /**
    * Builds the board inside `container` and wires pointer events to `handlers`.
-   * The expensive filtered artwork (wood, felt, cups) lives in its own SVG on
+   * The expensive filtered artwork (wood, lacquer, cups) lives in its own SVG on
    * its own compositing layer, so redrawing beads and highlights never forces
-   * the grain and felt filters to run again.
+   * the grain and lacquer filters to run again.
    */
   constructor(container: HTMLElement, private readonly handlers: BoardHandlers) {
     const staticSvg = svgEl('svg', { viewBox: `0 0 ${VIEW} ${VIEW}`, class: 'board-svg board-static', 'aria-hidden': 'true' });
     staticSvg.appendChild(buildDefs());
     this.drawFrame(staticSvg);
-    this.drawFeltRing(staticSvg);
+    this.drawEntryRing(staticSvg);
     this.drawField(staticSvg);
     this.drawCoordinates(staticSvg);
 
@@ -78,126 +87,142 @@ export class BoardView implements BoardRenderer {
 
   // ---------------------------------------------------------------- static board
 
-  /** Draws the walnut slab: grain-filtered rounded rectangle, bevel and varnish sheen. */
+  /**
+   * Draws the walnut slab like a framed board: an inner panel with its grain
+   * running left to right, four mitred frame rails whose grain runs along
+   * each side, fine dark joints at the mitres and around the panel, a
+   * bevelled outer edge and a varnish sheen.
+   */
   private drawFrame(root: SVGSVGElement): void {
     const g = svgEl('g', { class: 'frame' }, root);
-    svgEl('rect', { x: 2, y: 2, width: VIEW - 4, height: VIEW - 4, rx: 30, fill: '#3a2213', filter: ref(DEF.wood) }, g);
+    const clip = svgEl('clipPath', { id: 'fw-board-clip' }, g);
+    svgEl('rect', { x: 2, y: 2, width: VIEW - 4, height: VIEW - 4, rx: 10 }, clip);
+    svgEl('rect', { x: 2, y: 2, width: VIEW - 4, height: VIEW - 4, rx: 10, fill: '#5a3a25', filter: ref(DEF.wood) }, g);
+
+    // Rails: the top rail's trapezoid, turned to each side, so side grain runs vertically.
+    const rails = svgEl('g', { 'clip-path': 'url(#fw-board-clip)' }, g);
+    const f = FRAME_INNER;
+    const rail = `0,0 ${VIEW},0 ${VIEW - f},${f} ${f},${f}`;
+    for (const turn of [0, 90, 180, 270]) {
+      const side = svgEl('g', { transform: `rotate(${turn} ${VIEW / 2} ${VIEW / 2})` }, rails);
+      svgEl('polygon', { points: rail, fill: '#5a3a25', filter: ref(DEF.woodRail) }, side);
+    }
+    /** Draws a fine joint line: a dark cut with a faint lit edge beside it. */
+    const joint = (d: string): void => {
+      svgEl('path', { d, fill: 'none', stroke: '#1a0c05', 'stroke-opacity': 0.7, 'stroke-width': 1.6 }, g);
+      svgEl('path', { d, fill: 'none', stroke: '#f1c48d', 'stroke-opacity': 0.12, 'stroke-width': 0.8, transform: 'translate(0.8 0.8)' }, g);
+    };
+    joint(`M${f},${f} H${VIEW - f} V${VIEW - f} H${f} Z`);
+    joint(`M4,4 L${f},${f} M${VIEW - 4},4 L${VIEW - f},${f} M4,${VIEW - 4} L${f},${VIEW - f} M${VIEW - 4},${VIEW - 4} L${VIEW - f},${VIEW - f}`);
+
     svgEl('rect', {
-      x: 3.5, y: 3.5, width: VIEW - 7, height: VIEW - 7, rx: 29,
-      fill: 'none', stroke: ref(DEF.frameBevel), 'stroke-width': 3,
-    }, g);
-    // A routed groove separating the outer frame from the playing surface.
-    const groove = ORIGIN - 14;
-    svgEl('rect', {
-      x: groove, y: groove, width: VIEW - 2 * groove, height: VIEW - 2 * groove, rx: 18,
-      fill: 'none', stroke: '#140904', 'stroke-opacity': 0.55, 'stroke-width': 2.5,
-    }, g);
-    svgEl('rect', {
-      x: groove + 1.5, y: groove + 2, width: VIEW - 2 * groove - 3, height: VIEW - 2 * groove - 3, rx: 17,
-      fill: 'none', stroke: '#f1c48d', 'stroke-opacity': 0.14, 'stroke-width': 1.2,
+      x: 3.5, y: 3.5, width: VIEW - 7, height: VIEW - 7, rx: 9,
+      fill: 'none', stroke: ref(DEF.frameBevel), 'stroke-width': 4,
     }, g);
   }
 
   /**
-   * Draws the royal-blue felt band covering the 36 ring cells, its golden
-   * embroidered stitching, corner motifs and a stitched dimple per ring cell.
+   * Draws the royal-blue lacquer band covering the 36 ring cells, inlaid with
+   * a gold line along each edge, a brass cup in every side cell and a gold
+   * compass star in each corner cell.
    */
-  private drawFeltRing(root: SVGSVGElement): void {
-    const g = svgEl('g', { class: 'felt-ring' }, root);
+  private drawEntryRing(root: SVGSVGElement): void {
+    const g = svgEl('g', { class: 'entry-ring' }, root);
     const o = ORIGIN;
-    const outer = `M${o + 14},${o} H${GRID_MAX - 14} Q${GRID_MAX},${o} ${GRID_MAX},${o + 14} V${GRID_MAX - 14}`
-      + ` Q${GRID_MAX},${GRID_MAX} ${GRID_MAX - 14},${GRID_MAX} H${o + 14} Q${o},${GRID_MAX} ${o},${GRID_MAX - 14}`
-      + ` V${o + 14} Q${o},${o} ${o + 14},${o} Z`;
+    const outer = `M${o + 5},${o} H${GRID_MAX - 5} Q${GRID_MAX},${o} ${GRID_MAX},${o + 5} V${GRID_MAX - 5}`
+      + ` Q${GRID_MAX},${GRID_MAX} ${GRID_MAX - 5},${GRID_MAX} H${o + 5} Q${o},${GRID_MAX} ${o},${GRID_MAX - 5}`
+      + ` V${o + 5} Q${o},${o} ${o + 5},${o} Z`;
     const inner = `M${FIELD_MIN},${FIELD_MIN} V${FIELD_MAX} H${FIELD_MAX} V${FIELD_MIN} Z`;
     const band = svgEl('g', { filter: ref(DEF.insetSoft) }, g);
-    svgEl('path', { d: outer + inner, 'fill-rule': 'evenodd', fill: '#1d3b95', filter: ref(DEF.felt) }, band);
+    svgEl('path', { d: outer + inner, 'fill-rule': 'evenodd', fill: '#141e60', filter: ref(DEF.lacquer) }, band);
 
-    /** Draws one embroidered stitch line: a dark "hole" line under a dashed gold thread, `inset` from an edge. */
-    const stitchRect = (inset: number, outerEdge: boolean): void => {
+    /** Inlays one thin, solid gold line `inset` units in from the ring's outer or inner edge. */
+    const inlay = (inset: number, outerEdge: boolean): void => {
       const lo = outerEdge ? o + inset : FIELD_MIN - inset;
       const hi = outerEdge ? GRID_MAX - inset : FIELD_MAX + inset;
-      const attrs = { x: lo, y: lo, width: hi - lo, height: hi - lo, rx: outerEdge ? 10 : 3, fill: 'none' };
-      svgEl('rect', { ...attrs, stroke: '#020617', 'stroke-opacity': 0.55, 'stroke-width': 3.2, 'stroke-dasharray': '7 4', transform: 'translate(0.8 1.2)' }, g);
-      svgEl('rect', { ...attrs, stroke: ref(DEF.goldThread), 'stroke-width': 2.2, 'stroke-dasharray': '7 4', 'stroke-linecap': 'round' }, g);
+      svgEl('rect', {
+        x: lo, y: lo, width: hi - lo, height: hi - lo, rx: outerEdge ? 4 : 1,
+        fill: 'none', stroke: ref(DEF.gold), 'stroke-width': 2.4,
+      }, g);
     };
-    stitchRect(8, true);
-    stitchRect(13, true);
-    stitchRect(8, false);
+    inlay(6, true);
+    inlay(6, false);
 
     for (const cell of RING_CELLS) {
       const c = cellCenter(cell);
-      svgEl('circle', { cx: c.x, cy: c.y, r: RING_SPOT_R, fill: ref(DEF.dimple) }, g);
-      svgEl('circle', {
-        cx: c.x, cy: c.y, r: RING_SPOT_R - 3, fill: 'none', stroke: '#e8c066',
-        'stroke-opacity': 0.42, 'stroke-width': 1.1, 'stroke-dasharray': '2.5 3',
-      }, g);
-    }
-    for (const [r, col] of [[0, 0], [0, SIZE - 1], [SIZE - 1, 0], [SIZE - 1, SIZE - 1]]) {
-      this.drawCornerMotif(g, cellCenter(cellAt(r, col)));
+      if (isCornerCell(cell)) this.drawCompassStar(g, c);
+      else this.drawBrassCup(g, c);
     }
   }
 
-  /** Draws a small embroidered four-petal rosette centred on `p`. */
-  private drawCornerMotif(parent: SVGGElement, p: Point): void {
-    const g = svgEl('g', { transform: `translate(${p.x} ${p.y})`, opacity: 0.85 }, parent);
-    for (let i = 0; i < 4; i++) {
-      svgEl('path', {
-        d: 'M0,-4 C6,-10 6,-20 0,-25 C-6,-20 -6,-10 0,-4 Z',
-        transform: `rotate(${45 + i * 90})`,
-        fill: 'none', stroke: ref(DEF.goldThread), 'stroke-width': 1.6, 'stroke-dasharray': '3 2',
-      }, g);
-      svgEl('circle', { cx: 0, cy: -21, r: 1.6, fill: '#f6d47e', transform: `rotate(${i * 90})` }, g);
-    }
-    svgEl('circle', { r: 3.2, fill: '#f0c95e', stroke: '#7a5410', 'stroke-width': 0.8 }, g);
+  /** Draws one brass cup set into the lacquer: contact shadow, rolled rim and concave dish. */
+  private drawBrassCup(parent: SVGGElement, p: Point): void {
+    svgEl('circle', { cx: p.x + 1, cy: p.y + 2.5, r: BRASS_CUP_R + 1.5, fill: '#02040f', 'fill-opacity': 0.55 }, parent);
+    svgEl('circle', { cx: p.x, cy: p.y, r: BRASS_CUP_R, fill: ref(DEF.brassRim) }, parent);
+    svgEl('circle', { cx: p.x, cy: p.y, r: BRASS_CUP_R - 4, fill: ref(DEF.brassDish) }, parent);
   }
 
-  /** Draws the inner walnut field: a recessed panel with 56 carved cups and 8 felt-lined wells. */
+  /**
+   * Draws an inlaid eight-point gold compass star centred on `p`: four long
+   * and four short points, each split into a lit and a shaded half so it
+   * reads as faceted metal, inside a thin gold circle.
+   */
+  private drawCompassStar(parent: SVGGElement, p: Point): void {
+    const g = svgEl('g', { transform: `translate(${p.x} ${p.y})` }, parent);
+    svgEl('circle', { r: 21, fill: 'none', stroke: ref(DEF.gold), 'stroke-width': 1.2 }, g);
+    for (let i = 0; i < 8; i++) {
+      const a = (i * Math.PI) / 4 - Math.PI / 2;
+      const len = i % 2 === 0 ? 32 : 19;
+      const tip = `${(Math.cos(a) * len).toFixed(2)},${(Math.sin(a) * len).toFixed(2)}`;
+      for (const side of [-1, 1]) {
+        const b = a + side * (Math.PI / 4);
+        const waist = `${(Math.cos(b) * 5).toFixed(2)},${(Math.sin(b) * 5).toFixed(2)}`;
+        svgEl('polygon', { points: `0,0 ${tip} ${waist}`, fill: side < 0 ? '#e9bf62' : '#9c7126' }, g);
+      }
+    }
+  }
+
+  /** Draws the inner walnut field: 56 turned cups and 8 enamel wells. */
   private drawField(root: SVGSVGElement): void {
     const g = svgEl('g', { class: 'field' }, root);
-    // Thin shadow where the field meets the felt, so the felt reads as laid on top.
+    // Thin shadow where the field meets the ring, so the ring reads as inlaid above it.
     svgEl('rect', {
       x: FIELD_MIN + 1, y: FIELD_MIN + 1, width: FIELD_MAX - FIELD_MIN - 2, height: FIELD_MAX - FIELD_MIN - 2,
-      fill: 'none', stroke: '#0b0502', 'stroke-opacity': 0.45, 'stroke-width': 5,
+      fill: 'none', stroke: '#0b0502', 'stroke-opacity': 0.4, 'stroke-width': 4,
     }, g);
 
+    const plain: Point[] = [];
+    for (let r = 1; r < SIZE - 1; r++) {
+      for (let c = 1; c < SIZE - 1; c++) {
+        const cell = cellAt(r, c);
+        if (!isWell(cell)) plain.push(cellCenter(cell));
+      }
+    }
     const cups = svgEl('g', { filter: ref(DEF.inset) }, g);
-    for (let r = 1; r < SIZE - 1; r++) {
-      for (let c = 1; c < SIZE - 1; c++) {
-        const cell = cellAt(r, c);
-        if (isWell(cell)) continue;
-        const p = cellCenter(cell);
-        svgEl('circle', { cx: p.x, cy: p.y, r: CUP_R, fill: ref(DEF.cupShade) }, cups);
+    for (const p of plain) svgEl('circle', { cx: p.x, cy: p.y, r: CUP_R, fill: ref(DEF.cupShade) }, cups);
+    // Concentric lathe rings inside each turned cup, and the lit far rim.
+    const turning = svgEl('g', { 'pointer-events': 'none', fill: 'none' }, g);
+    for (const p of plain) {
+      for (const k of [0.3, 0.52, 0.74]) {
+        svgEl('circle', { cx: p.x, cy: p.y + 2, r: CUP_R * k, stroke: '#2a160a', 'stroke-opacity': 0.22, 'stroke-width': 1.4 }, turning);
       }
+      svgEl('circle', { cx: p.x, cy: p.y, r: CUP_R + 0.8, stroke: ref(DEF.cupRim), 'stroke-width': 2 }, turning);
     }
-    const rims = svgEl('g', { 'pointer-events': 'none' }, g);
-    for (let r = 1; r < SIZE - 1; r++) {
-      for (let c = 1; c < SIZE - 1; c++) {
-        const cell = cellAt(r, c);
-        if (isWell(cell)) continue;
-        const p = cellCenter(cell);
-        svgEl('circle', { cx: p.x, cy: p.y, r: CUP_R + 0.8, fill: 'none', stroke: ref(DEF.cupRim), 'stroke-width': 2 }, rims);
-      }
-    }
-    for (const w of OUTER_WELLS) this.drawWell(g, w, '#8c1631');
-    for (const w of INNER_WELLS) this.drawWell(g, w, '#0d6a4c');
+    for (const w of OUTER_WELLS) this.drawWell(g, w, DEF.enamelCrimson);
+    for (const w of INNER_WELLS) this.drawWell(g, w, DEF.enamelEmerald);
   }
 
-  /** Draws one felt-lined well cup in `color`, ringed by a gold rim and stitched thread. */
-  private drawWell(parent: SVGGElement, cell: Cell, color: string): void {
+  /** Draws one enamel well: glazed colour `enamelId`, a soft glint and a gold bezel. */
+  private drawWell(parent: SVGGElement, cell: Cell, enamelId: string): void {
     const p = cellCenter(cell);
     const g = svgEl('g', { class: 'well' }, parent);
-    svgEl('circle', { cx: p.x, cy: p.y, r: CUP_R + 4, fill: '#120803', 'fill-opacity': 0.35 }, g);
-    const cup = svgEl('g', { filter: ref(DEF.inset) }, g);
-    svgEl('circle', { cx: p.x, cy: p.y, r: CUP_R + 1, fill: color, filter: ref(DEF.felt) }, cup);
-    svgEl('circle', {
-      cx: p.x, cy: p.y, r: CUP_R - 5, fill: 'none', stroke: '#020104', 'stroke-opacity': 0.5,
-      'stroke-width': 2.6, 'stroke-dasharray': '4 3', transform: 'translate(0.6 1)',
+    svgEl('circle', { cx: p.x + 1, cy: p.y + 3, r: CUP_R + 3, fill: '#120803', 'fill-opacity': 0.4 }, g);
+    svgEl('circle', { cx: p.x, cy: p.y, r: CUP_R + 1, fill: ref(enamelId) }, g);
+    svgEl('ellipse', {
+      cx: p.x - CUP_R * 0.32, cy: p.y - CUP_R * 0.36, rx: CUP_R * 0.3, ry: CUP_R * 0.18,
+      fill: ref(DEF.enamelGlint), transform: `rotate(-30 ${p.x - CUP_R * 0.32} ${p.y - CUP_R * 0.36})`,
     }, g);
-    svgEl('circle', {
-      cx: p.x, cy: p.y, r: CUP_R - 5, fill: 'none', stroke: ref(DEF.goldThread),
-      'stroke-width': 1.8, 'stroke-dasharray': '4 3', 'stroke-linecap': 'round',
-    }, g);
-    svgEl('circle', { cx: p.x, cy: p.y, r: CUP_R + 2, fill: 'none', stroke: ref(DEF.gold), 'stroke-width': 2.4 }, g);
+    svgEl('circle', { cx: p.x, cy: p.y, r: CUP_R + 2, fill: 'none', stroke: ref(DEF.gold), 'stroke-width': 3 }, g);
   }
 
   /** Engraves file letters a-h above/below and ranks 1-8 left/right of the field. */
