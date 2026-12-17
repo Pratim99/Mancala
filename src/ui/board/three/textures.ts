@@ -1,10 +1,10 @@
 /**
- * Procedural felt, embroidery and shadow textures for the 3D board, painted
- * on canvases at start-up (the walnut has its own module, walnut.ts).
+ * Procedural entry-ring and shadow textures for the 3D board, painted on
+ * canvases at start-up (the walnut has its own module, walnut.ts).
  *
- * Painting the felt and embroidery in code means the 3D board
- * downloads no image files at all (0 KB of textures instead of the ~1-2 MB a
- * photo-scanned walnut/felt set would cost, even compressed). The trade-off
+ * Painting the lacquer and gold inlay in code means the 3D board downloads
+ * no image files at all (0 KB of textures instead of the ~1-2 MB a
+ * photo-scanned texture set would cost, even compressed). The trade-off
  * is a few tens of milliseconds of canvas work once, while the 2D board is
  * already on screen.
  *
@@ -12,9 +12,9 @@
  * square of board space described by `span` (world units). Texture UVs are
  * set up in materials.ts so that canvas top = far edge of the board (row 0).
  */
-import { CanvasTexture, LinearMipmapLinearFilter, RepeatWrapping, SRGBColorSpace } from 'three';
+import { CanvasTexture, LinearMipmapLinearFilter, SRGBColorSpace } from 'three';
 import { RING_CELLS, SIZE, colOf, rowOf } from '../../../core';
-import { FIELD_HALF, GRID_HALF, RING_SPOT_RADIUS } from './layout';
+import { BRASS_CUP_RADIUS, FIELD_HALF, GRID_HALF } from './layout';
 
 /** A small deterministic PRNG (mulberry32) so the board looks the same on every load. */
 function rng(seed: number): () => number {
@@ -46,154 +46,137 @@ function toTexture(canvas: HTMLCanvasElement, color: boolean): CanvasTexture {
   return tex;
 }
 
-/**
- * Paints a tileable fuzz pattern (grey speckle) used as the base of every
- * felt surface. Small, so it is cheap to generate and repeat.
- */
-function fuzzPattern(ctx: CanvasRenderingContext2D, seed: number): CanvasPattern {
-  const [tile, t] = makeCanvas(128);
-  const rand = rng(seed);
-  const img = t.createImageData(128, 128);
-  for (let i = 0; i < img.data.length; i += 4) {
-    const v = 200 + rand() * 55;
-    img.data[i] = img.data[i + 1] = img.data[i + 2] = v;
-    img.data[i + 3] = 255;
-  }
-  t.putImageData(img, 0, 0);
-  t.globalAlpha = 0.25;
-  t.strokeStyle = '#ffffff';
-  for (let i = 0; i < 260; i++) {
-    const x = rand() * 128;
-    const y = rand() * 128;
-    const a = rand() * Math.PI;
-    t.beginPath();
-    t.moveTo(x, y);
-    t.lineTo(x + Math.cos(a) * 3, y + Math.sin(a) * 3);
-    t.stroke();
-  }
-  const pattern = ctx.createPattern(tile, 'repeat');
-  if (!pattern) throw new Error('Pattern unavailable');
-  return pattern;
-}
-
-/** A neutral, tileable felt texture tinted by the material colour (used for the wells). */
-export function feltFuzzTexture(): CanvasTexture {
-  const [canvas, ctx] = makeCanvas(256);
-  ctx.fillStyle = fuzzPattern(ctx, 3);
-  ctx.fillRect(0, 0, 256, 256);
-  const tex = toTexture(canvas, true);
-  tex.wrapS = tex.wrapT = RepeatWrapping;
-  return tex;
-}
-
-/** The two felt-ring textures: colour, and a property map (G = roughness, B = metalness). */
-export interface FeltRingTextures {
+/** The two entry-ring textures: colour, and a property map (G = roughness, B = metalness). */
+export interface RingTextures {
   map: CanvasTexture;
   props: CanvasTexture;
 }
 
+/** Ring palette: deep royal-blue lacquer and the gold of the inlay. */
+const LACQUER = [14, 24, 92];
+const GOLD = '#e2b45a';
+const GOLD_SHADE = '#9c7126';
+
 /**
- * Paints the royal-blue felt ring with its gold embroidery: two stitched
- * lines along the outer edge, one along the inner edge, a stitched dimple on
- * every ring cell and a rosette in each corner. The property map marks the
- * thread as shiny metal so it catches the light like gold embroidery.
- * The canvas covers the 10 x 10 grid (2 * GRID_HALF world units).
+ * Paints the entry ring as royal-blue lacquer inlaid with gold, like the
+ * reference board: a thin solid gold line along its outer and inner edges,
+ * an eight-point compass star in each corner, a soft shadow where each brass
+ * cup is set in, and a faint sparkle of metallic flecks in the lacquer (the
+ * lapis look). The property map makes the lacquer satin and the gold and
+ * flecks metallic. The canvas covers the 10 x 10 grid (2 * GRID_HALF units).
  */
-export function feltRingTextures(size = 2048): FeltRingTextures {
+export function ringTextures(size = 2048): RingTextures {
   const [canvas, ctx] = makeCanvas(size);
   const [propCanvas, pctx] = makeCanvas(size);
   const px = size / (2 * GRID_HALF);
-
-  // Felt base: fuzz pattern multiplied by royal blue.
-  ctx.fillStyle = fuzzPattern(ctx, 11);
-  ctx.fillRect(0, 0, size, size);
-  ctx.globalCompositeOperation = 'multiply';
-  ctx.fillStyle = '#18348f';
-  ctx.fillRect(0, 0, size, size);
-  ctx.globalCompositeOperation = 'source-over';
-  pctx.fillStyle = 'rgb(0, 245, 0)';
-  pctx.fillRect(0, 0, size, size);
-
   /** Converts world units (relative to the grid's top-left) to canvas pixels. */
   const g = (w: number): number => w * px;
-  /** Strokes the same path as a gold thread on the colour map and as metal on the property map. */
-  const thread = (path: Path2D, width: number, dash: number[]): void => {
-    ctx.save();
-    ctx.setLineDash(dash.map(g));
-    ctx.lineCap = 'round';
-    ctx.translate(g(0.008), g(0.014));
-    ctx.strokeStyle = 'rgba(2, 6, 23, 0.55)';
-    ctx.lineWidth = g(width * 1.45);
-    ctx.stroke(path);
-    ctx.restore();
-    ctx.save();
-    ctx.setLineDash(dash.map(g));
-    ctx.lineCap = 'round';
-    ctx.strokeStyle = '#e9bf5f';
-    ctx.lineWidth = g(width);
-    ctx.stroke(path);
-    ctx.restore();
-    pctx.save();
-    pctx.setLineDash(dash.map(g));
-    pctx.lineCap = 'round';
-    pctx.strokeStyle = 'rgb(0, 110, 170)';
-    pctx.lineWidth = g(width);
-    pctx.stroke(path);
-    pctx.restore();
+  const rand = rng(11);
+
+  paintLacquer(ctx, size, rand);
+  pctx.fillStyle = 'rgb(0, 190, 0)';
+  pctx.fillRect(0, 0, size, size);
+  // Metallic flecks: tiny bright specks that glint as the light moves over the ring.
+  for (let i = 0, n = Math.round(size * size * 0.0012); i < n; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const r = 0.6 + rand() * 0.9;
+    ctx.fillStyle = `rgba(${150 + rand() * 80}, ${170 + rand() * 60}, 255, ${0.15 + rand() * 0.3})`;
+    ctx.fillRect(x, y, r, r);
+    pctx.fillStyle = 'rgb(0, 60, 200)';
+    pctx.fillRect(x, y, r, r);
+  }
+
+  /** Fills `path` in gold on the colour map and as polished metal on the property map. */
+  const gild = (path: Path2D, fill: string = GOLD): void => {
+    ctx.fillStyle = fill;
+    ctx.fill(path);
+    pctx.fillStyle = 'rgb(0, 70, 255)';
+    pctx.fill(path);
   };
-  /** Builds a rounded-rectangle path inset `inset` units from the square [lo, hi]. */
-  const rect = (lo: number, hi: number, r: number): Path2D => {
+  /** Strokes `path` as a gold inlay line `width` units wide. */
+  const inlay = (path: Path2D, width: number): void => {
+    for (const [c, p, lw] of [[ctx, GOLD, width], [pctx, 'rgb(0, 70, 255)', width]] as const) {
+      c.strokeStyle = p;
+      c.lineWidth = g(lw);
+      c.stroke(path);
+    }
+  };
+  /** Builds a square path from lo to hi (world units from the grid's top-left), corner radius r. */
+  const square = (lo: number, hi: number, r: number): Path2D => {
     const p = new Path2D();
     p.roundRect(g(lo), g(lo), g(hi - lo), g(hi - lo), g(r));
     return p;
   };
   const span = 2 * GRID_HALF;
   const inner = GRID_HALF - FIELD_HALF;
-  thread(rect(0.09, span - 0.09, 0.11), 0.025, [0.08, 0.045]);
-  thread(rect(0.15, span - 0.15, 0.08), 0.025, [0.08, 0.045]);
-  thread(rect(inner - 0.09, span - inner + 0.09, 0.03), 0.025, [0.08, 0.045]);
+  inlay(square(0.07, span - 0.07, 0.06), 0.028);
+  inlay(square(inner - 0.07, span - inner + 0.07, 0.01), 0.028);
 
   for (const cell of RING_CELLS) {
-    const cx = colOf(cell) + 0.5;
-    const cy = rowOf(cell) + 0.5;
-    // A darker, slightly shadowed dimple where beads rest.
-    const grad = ctx.createRadialGradient(g(cx - 0.05), g(cy - 0.07), 0, g(cx), g(cy), g(RING_SPOT_RADIUS));
-    grad.addColorStop(0, 'rgba(8, 18, 60, 0.55)');
-    grad.addColorStop(0.75, 'rgba(10, 22, 70, 0.35)');
-    grad.addColorStop(1, 'rgba(10, 22, 70, 0)');
-    ctx.fillStyle = grad;
-    ctx.beginPath();
-    ctx.arc(g(cx), g(cy), g(RING_SPOT_RADIUS), 0, Math.PI * 2);
-    ctx.fill();
-    const circle = new Path2D();
-    circle.arc(g(cx), g(cy), g(RING_SPOT_RADIUS - 0.035), 0, Math.PI * 2);
-    thread(circle, 0.014, [0.03, 0.035]);
+    // Soft shadow where the brass cup is set into the lacquer.
+    const cx = g(colOf(cell) + 0.5);
+    const cy = g(rowOf(cell) + 0.5);
+    const shadow = ctx.createRadialGradient(cx + g(0.02), cy + g(0.03), g(BRASS_CUP_RADIUS * 0.8), cx, cy, g(BRASS_CUP_RADIUS * 1.35));
+    shadow.addColorStop(0, 'rgba(2, 4, 20, 0.7)');
+    shadow.addColorStop(1, 'rgba(2, 4, 20, 0)');
+    ctx.fillStyle = shadow;
+    ctx.fillRect(cx - g(0.5), cy - g(0.5), g(1), g(1));
   }
   for (const [r, c] of [[0, 0], [0, SIZE - 1], [SIZE - 1, 0], [SIZE - 1, SIZE - 1]]) {
-    drawRosette(g(c + 0.5), g(r + 0.5), px, thread);
+    drawCompassStar(g(c + 0.5), g(r + 0.5), px, gild, inlay);
   }
 
-  const map = toTexture(canvas, true);
-  const props = toTexture(propCanvas, false);
-  return { map, props };
+  return { map: toTexture(canvas, true), props: toTexture(propCanvas, false) };
 }
 
-/** Embroiders a four-petal rosette centred at canvas point (x, y). */
-function drawRosette(
-  x: number, y: number, px: number, thread: (p: Path2D, width: number, dash: number[]) => void,
-): void {
-  const s = px / 88;
-  for (let i = 0; i < 4; i++) {
-    const a = Math.PI / 4 + (i * Math.PI) / 2;
-    const p = new Path2D();
-    const m = new DOMMatrix().translate(x, y).rotate((a * 180) / Math.PI).scale(s);
-    const petal = new Path2D('M0,-4 C6,-10 6,-20 0,-25 C-6,-20 -6,-10 0,-4 Z');
-    p.addPath(petal, m);
-    thread(p, 0.018, [0.034, 0.022]);
+/**
+ * Fills the canvas with the royal-blue lacquer: the base colour with a slow,
+ * cloudy variation in depth so the ring does not look like flat paint.
+ */
+function paintLacquer(ctx: CanvasRenderingContext2D, size: number, rand: () => number): void {
+  ctx.fillStyle = `rgb(${LACQUER.join(',')})`;
+  ctx.fillRect(0, 0, size, size);
+  for (let i = 0; i < 90; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const r = size * (0.03 + rand() * 0.08);
+    const cloud = ctx.createRadialGradient(x, y, 0, x, y, r);
+    const tone = rand() < 0.5 ? '6, 10, 40' : '60, 80, 170';
+    cloud.addColorStop(0, `rgba(${tone}, 0.12)`);
+    cloud.addColorStop(1, `rgba(${tone}, 0)`);
+    ctx.fillStyle = cloud;
+    ctx.fillRect(x - r, y - r, 2 * r, 2 * r);
   }
-  const dot = new Path2D();
-  dot.arc(x, y, px * 0.03, 0, Math.PI * 2);
-  thread(dot, 0.03, [1, 0]);
+}
+
+/**
+ * Inlays an eight-point compass star centred at canvas point (x, y): four
+ * long and four short points, each split into a light and a shaded half so
+ * it reads as a faceted, raised piece of gold, inside a thin gold circle.
+ */
+function drawCompassStar(
+  x: number, y: number, px: number,
+  gild: (p: Path2D, fill?: string) => void, inlay: (p: Path2D, width: number) => void,
+): void {
+  const circle = new Path2D();
+  circle.arc(x, y, px * 0.24, 0, Math.PI * 2);
+  inlay(circle, 0.012);
+  for (let i = 0; i < 8; i++) {
+    const a = (i * Math.PI) / 4 - Math.PI / 2;
+    const len = px * (i % 2 === 0 ? 0.36 : 0.22);
+    const waist = px * 0.055;
+    const tip = [x + Math.cos(a) * len, y + Math.sin(a) * len];
+    for (const side of [-1, 1]) {
+      const b = a + side * (Math.PI / 4);
+      const half = new Path2D();
+      half.moveTo(x, y);
+      half.lineTo(tip[0], tip[1]);
+      half.lineTo(x + Math.cos(b) * waist, y + Math.sin(b) * waist);
+      half.closePath();
+      gild(half, side < 0 ? GOLD : GOLD_SHADE);
+    }
+  }
 }
 
 /**

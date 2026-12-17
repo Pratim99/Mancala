@@ -4,26 +4,26 @@
  *
  * World axes: +X is to the right (columns), +Z is toward the viewer (rows grow
  * downward on screen, as in the rules engine), +Y is up. The top surface of
- * the walnut is y = 0; field cups are carved below it and the felt ring sits
- * on top of it.
+ * the walnut is y = 0; field cups are carved below it and the lacquered
+ * entry ring is inlaid on top of it.
  *
  * All sizes are derived from the SVG geometry (board/geometry.ts) by dividing
  * by the SVG cell size, so the flat and 3D boards keep the same proportions.
  */
 import { SIZE, colOf, isRing, rowOf, type Cell } from '../../../core';
-import { BEAD_R, CELL, CUP_R, MAX_DRAWN_BEADS, ORIGIN, RING_SPOT_R, beadOffsets } from '../geometry';
+import { BEAD_R, BRASS_CUP_R, CELL, CUP_R, MAX_DRAWN_BEADS, ORIGIN, RING_SPOT_R, beadOffsets } from '../geometry';
 
-/** Half the width of the 10 x 10 grid (felt ring outer edge). */
+/** Half the width of the 10 x 10 grid (entry ring outer edge). */
 export const GRID_HALF = SIZE / 2;
 
-/** Half the width of the 8 x 8 field (felt ring inner edge). */
+/** Half the width of the 8 x 8 field (entry ring inner edge). */
 export const FIELD_HALF = GRID_HALF - 1;
 
 /** Half the width of the whole walnut slab, including the engraved margin. */
 export const BOARD_HALF = GRID_HALF + ORIGIN / CELL;
 
-/** Corner radius of the walnut slab. */
-export const BOARD_CORNER = 30 / CELL;
+/** Corner radius of the walnut slab: small, like a mitred picture frame with eased corners. */
+export const BOARD_CORNER = 10 / CELL;
 
 /** Thickness of the walnut slab. */
 export const BOARD_THICKNESS = 0.42;
@@ -37,17 +37,34 @@ export const CUP_DEPTH = 0.17;
 /** Radius of the sphere whose bottom cap forms a cup (from opening radius and depth). */
 export const CUP_SPHERE_R = (CUP_RADIUS ** 2 + CUP_DEPTH ** 2) / (2 * CUP_DEPTH);
 
-/** Thickness of the felt ring laid on top of the wood. */
-export const FELT_THICKNESS = 0.03;
+/** Thickness of the lacquered entry ring inlaid on top of the wood. */
+export const RING_THICKNESS = 0.03;
 
-/** Radius of the stitched dimple on a ring cell. */
+/** Radius of the highlight drawn around a ring cell (hover, last move, previews). */
 export const RING_SPOT_RADIUS = RING_SPOT_R / CELL;
+
+/** Outer radius of the small brass cup set into every ring cell. */
+export const BRASS_CUP_RADIUS = BRASS_CUP_R / CELL;
+
+/** Height of the brass cup's rolled rim above the ring surface. */
+export const BRASS_RIM_HEIGHT = 0.035;
 
 /**
  * Radius of one bead: a little larger than the SVG bead, because in 3D the
  * beads sit down inside the cups and would otherwise look lost in them.
  */
 export const BEAD_RADIUS = (BEAD_R / CELL) * 1.15;
+
+/**
+ * True for the 32 ring cells that hold a brass cup. The four corner cells
+ * carry the inlaid compass stars instead, as on the reference board; beads
+ * placed there rest on the star.
+ */
+export function hasBrassCup(cell: Cell): boolean {
+  if (!isRing(cell)) return false;
+  const edge = (n: number): boolean => n === 0 || n === SIZE - 1;
+  return !(edge(rowOf(cell)) && edge(colOf(cell)));
+}
 
 /** A point in world space. */
 export interface Vec3 {
@@ -66,9 +83,9 @@ export function rowToZ(row: number): number {
   return row - GRID_HALF + 0.5;
 }
 
-/** World position of a cell's centre on the playing surface (felt top for ring cells). */
+/** World position of a cell's centre on the playing surface (ring top for ring cells). */
 export function cellToWorld(cell: Cell): Vec3 {
-  return { x: colToX(colOf(cell)), y: isRing(cell) ? FELT_THICKNESS : 0, z: rowToZ(rowOf(cell)) };
+  return { x: colToX(colOf(cell)), y: isRing(cell) ? RING_THICKNESS : 0, z: rowToZ(rowOf(cell)) };
 }
 
 /**
@@ -94,16 +111,19 @@ export function cupSurfaceY(d: number): number {
 /**
  * Where to draw the beads resting in a cell, as world positions for `n`
  * beads (n <= MAX_DRAWN_BEADS). Field beads settle into the curved cup;
- * ring beads sit on the felt. Order matches geometry.beadOffsets (top to bottom).
+ * ring beads sit on the lacquered ring, a little higher where they rest on
+ * the brass cup's rim. Order matches geometry.beadOffsets (top to bottom).
  */
 export function beadRestPositions(cell: Cell, n: number): Vec3[] {
   const c = cellToWorld(cell);
   const ring = isRing(cell);
+  const cup = hasBrassCup(cell);
   const count = Math.min(n, MAX_DRAWN_BEADS);
   return beadOffsets(count).map((o) => {
     const dx = (o.x / CELL) * 1.1;
     const dz = (o.y / CELL) * 1.1;
-    const base = ring ? FELT_THICKNESS : cupSurfaceY(Math.hypot(dx, dz));
+    const d = Math.hypot(dx, dz);
+    const base = ring ? RING_THICKNESS + (cup && d < BRASS_CUP_RADIUS ? BRASS_RIM_HEIGHT * 0.6 : 0) : cupSurfaceY(d);
     return { x: c.x + dx, y: base + BEAD_RADIUS * 0.96, z: c.z + dz };
   });
 }
