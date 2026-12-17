@@ -3,7 +3,10 @@
 #      function to Supabase (skipped until the Supabase secrets are set);
 #   2. build:   tests and builds the site, with the online settings baked in;
 #   3. deploy:  publishes the site to Cloudflare Pages once Cloudflare is set
-#      up, otherwise to GitHub Pages as before.
+#      up, otherwise to GitHub Pages as before;
+#   4. redirect: with Cloudflare, the old GitHub Pages address
+#      (pratim99.github.io/Sown) gets a "Sown has moved" page that forwards
+#      every old link, invite codes and email links included, to Cloudflare.
 #
 # Repository settings used (Settings > Secrets and variables > Actions):
 #   Variables: SUPABASE_PROJECT_REF, VITE_SUPABASE_URL, VITE_SUPABASE_ANON_KEY,
@@ -106,6 +109,8 @@ jobs:
     needs: build
     if: needs.build.outputs.target == 'cloudflare'
     runs-on: ubuntu-latest
+    outputs:
+      url: ${{ steps.url.outputs.url }}
     environment:
       name: cloudflare-pages
       url: ${{ steps.url.outputs.url }}
@@ -154,5 +159,25 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
+
+  # Replaces the stale GitHub Pages copy with a page that forwards to the
+  # Cloudflare address, so old bookmarks and shared links keep working.
+  github-pages-redirect:
+    needs: cloudflare
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node scripts/build-redirect.mjs "${{ needs.cloudflare.outputs.url }}" redirect
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: redirect
       - id: deployment
         uses: actions/deploy-pages@v4
