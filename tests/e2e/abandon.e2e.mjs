@@ -62,9 +62,9 @@ try {
   assert.ok(Date.now() - started >= 120_000, 'nobody is counted as gone before 2 minutes');
   await bob.getByRole('button', { name: 'View board' }).click();
   await bob.getByText('You won because the other player left (no activity for 2 minutes).').filter({ visible: true }).waitFor();
-  await bob.getByText(/^You won the match: alice_\w+ left at 1–0\. Rating \+16\.$/).waitFor();
-  await bob.getByRole('button', { name: `bob_${tag} 1216` }).waitFor();
-  await alice.getByRole('button', { name: `alice_${tag} 1184` }).waitFor({ timeout: 15_000 });
+  await bob.getByText(/^You won the match: alice_\w+ left at 1–0\. Rating \+20\.$/).waitFor();
+  await bob.getByRole('button', { name: `bob_${tag} 1220?` }).waitFor();
+  await alice.getByRole('button', { name: `alice_${tag} 1180?` }).waitFor({ timeout: 15_000 });
   assert.equal(await bob.getByRole('button', { name: /^Play game 2$/ }).count(), 0, 'no further games after leaving');
 
   assert.deepEqual(pageErrors, [], 'no errors in either browser console');

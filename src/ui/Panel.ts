@@ -62,8 +62,8 @@ interface PlayerCard {
 
 /** The rules summary shown inside the "How to play" disclosure. */
 const RULES_HTML = `
-  <p><strong>Goal.</strong> Own <strong>5 of the 8 wells</strong> (the felt-lined cups) at the end of your turn.</p>
-  <p><strong>Board.</strong> An 8&times;8 field of cups, framed by a 36-cell <em>entry ring</em> of blue felt.
+  <p><strong>Goal.</strong> Own <strong>5 of the 8 wells</strong> (the enamel cups with gold rims) at the end of your turn.</p>
+  <p><strong>Board.</strong> An 8&times;8 field of cups, framed by a 36-cell blue <em>entry ring</em>.
      Dark moves first; each player starts with 28 beads.</p>
   <p><strong>Each turn</strong></p>
   <ol class="list-decimal pl-5">
@@ -340,7 +340,7 @@ export class Panel {
    * Updates the header's account button: the signed-in username (and rating,
    * when known), or an invitation to sign in when `name` is null.
    */
-  setAccount(name: string | null, rating?: number): void {
+  setAccount(name: string | null, rating?: string): void {
     const btn = this.accountBtn;
     if (!btn) return;
     clearChildren(btn);
@@ -351,7 +351,7 @@ export class Panel {
     } else {
       btn.append(htmlEl('span', { class: 'text-ink' }, [name]));
       if (rating !== undefined) {
-        btn.append(htmlEl('span', { class: 'rounded-full bg-gold/15 px-1.5 text-xs font-medium tabular-nums text-gold' }, [String(rating)]));
+        btn.append(htmlEl('span', { class: 'rounded-full bg-gold/15 px-1.5 text-xs font-medium tabular-nums text-gold' }, [rating]));
       }
       btn.title = 'Your online lobby, games and leaderboard';
     }

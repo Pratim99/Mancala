@@ -8,9 +8,10 @@ written in TypeScript, with a computer opponent and a test suite, used for playt
 the rules before the physical board is built.
 
 The board is a **real-time 3D model** (Three.js) of the planned physical board: a
-**walnut** slab with 8 x 8 carved cups, an entry ring of **royal blue felt** with **gold
-embroidered stitching**, and the eight wells lined in coloured felt (crimson for the four
-outer wells, emerald for the four inner pinwheel wells), each with a gold rim. Beads are
+**walnut** board in a mitred frame with 8 x 8 turned cups, an entry ring of **royal blue
+lacquer** with **gold inlay**, a **brass cup** in each ring cell and a gold compass star in
+each corner, and the eight wells lined in glossy enamel (crimson for the four outer wells,
+emerald for the four inner pinwheel wells), each with a gold bezel. Beads are
 glossy and cast shadows into the cups, and sowing is animated like a hand dropping one
 bead per cup. A lighter **Simple** (flat SVG) board is one click away, and is used
 automatically where 3D isn't available.
@@ -134,9 +135,13 @@ game's first name, Five Wells; the rules are the same).
   server refuses a late move, and either player's browser ends the game when the clock
   hits zero, so leaving cannot stall it.
 - **Ratings.** Only ranked matches are rated: when a match ends, both players' Elo ratings
-  change once (everyone starts at 1200, K = 32, scored on the match result) and the
-  **Leaderboard** card shows the top 10. Your rating and win–loss–draw record (of rated
-  results) are shown in the lobby.
+  change once. Everyone starts at 1200. The margin counts: a 3–0 sweep scores 1, 3–1
+  scores 0.75 and 3–2 scores 0.6, while a conceded or abandoned match scores 1 for the
+  winner. For their first 10 ranked matches a player's rating is provisional, shown with a
+  "?", and moves twice as fast (K = 40) so they reach their level quickly; after that K is
+  20. Ratings never drop below 100. The **Leaderboard** card shows the top 10 players
+  with at least 5 ranked matches. Your rating and win–loss–draw record (of rated results)
+  are shown in the lobby.
 - Online play only appears when the site was built with a backend configured (see
   [Online play: setup](#online-play-setup)); without it the rest of the game works as before.
 
@@ -213,6 +218,7 @@ sown/
 │   ├── online/             Online play, browser side (no DOM)
 │   │   ├── protocol.ts     Shared with the server: game row, requests, move parsing, replay
 │   │   ├── match.ts        Shared: best-of-5 rules (colours, points, when a match is decided)
+│   │   ├── rating.ts       Shared: Elo rules (match score by margin, K-factors, floor, provisional "?")
 │   │   ├── turnClock.ts    Shared: the chess clocks (15+10 casual, 10+5 ranked), time left, timeouts
 │   │   ├── matchmaking.ts  Shared: who may be paired (widening Elo range, heartbeats, choice of opponent)
 │   │   ├── presence.ts     Shared: when an idle player counts as having left (2 minutes in their turn)
@@ -250,16 +256,16 @@ sown/
 │   │       ├── geometry.ts     Board proportions shared by both renderers
 │   │       ├── svg/            The flat board
 │   │       │   ├── BoardView.ts    SVG board: artwork layer plus a live layer
-│   │       │   └── svgDefs.ts      SVG filters and gradients: walnut, felt, gold, beads
+│   │       │   └── svgDefs.ts      SVG filters and gradients: walnut, lacquer, gold, brass, enamel, beads
 │   │       └── three/          The 3D board (its own lazily loaded chunk)
 │   │           ├── Board3D.ts      Renderer, lights, render-on-demand, picking, animations
-│   │           ├── boardModel.ts   Walnut slab, carved cups, felt ring, well rims
+│   │           ├── boardModel.ts   Walnut slab, turned cups, entry ring, brass cups, well bezels
 │   │           ├── pieces.ts       Instanced beads, count badges, ownership marks
 │   │           ├── overlay.ts      Highlights, arrows, sow preview, last-move marks
 │   │           ├── cameraRig.ts    Camera framing, tilt/top presets, drag controls
-│   │           ├── materials.ts    Physically based walnut, felt, gold and bead materials
+│   │           ├── materials.ts    Physically based walnut, lacquer, enamel, gold, brass and bead materials
 │   │           ├── walnut.ts       Procedural PBR walnut: colour, normal and roughness maps
-│   │           ├── textures.ts     Procedural felt, embroidery and contact shadow
+│   │           ├── textures.ts     Procedural lacquer ring with gold inlay, contact shadow
 │   │           ├── labels.ts       Cached sprite labels (badges, step numbers)
 │   │           └── layout.ts       Pure 3D layout math (unit-tested)
 │   └── styles/
@@ -381,7 +387,8 @@ arrows, sow preview, last move), animate a placement, animate a sow, and report 
 Two classes implement it:
 
 - `svg/BoardView` draws the flat board in SVG: a heavy artwork layer (walnut grain from
-  SVG noise filters, felt, gold stitching, carved cups) drawn once, and a light live layer
+  SVG noise filters, mitred frame, lacquer ring, gold inlay, brass cups, turned cups and
+  enamel wells) drawn once, and a light live layer
   for beads and highlights.
 - `three/Board3D` draws the 3D board with Three.js.
 
@@ -394,19 +401,24 @@ context, it falls back to the flat board and says so in the toolbar.
 
 **The 3D board** (`ui/board/three`):
 
-- *Model:* the walnut slab is one extruded rounded square with an opening over every
-  field cell. Each opening holds a shallow spherical bowl (felt-lined for wells, with a
-  gold rim). The felt ring is a thin extruded band on top. All sizes come from the same
+- *Model:* the walnut slab is one extruded square (small eased corners) with an opening
+  over every field cell. Each opening holds a shallow spherical bowl (enamel-lined for
+  wells, with a gold bezel); the bowl's UVs are polar, so a banded texture becomes the
+  concentric rings of a turned cup. The lacquer ring is a thin extruded band on top, with
+  a brass cup (rolled rim plus a darker dish) in each of the 32 side cells; the four
+  corner cells carry inlaid compass stars instead. All sizes come from the same
   proportions as the flat board.
-- *Materials:* physically based. Dark oiled walnut (satin, with a thin soft clearcoat), felt with a sheen,
-  polished gold, and glossy clearcoated beads, lit by a warm key light that casts bead
+- *Materials:* physically based. Warm oiled walnut (satin, with a thin soft clearcoat),
+  satin royal-blue lacquer, glazed enamel, polished gold and brass, and glossy
+  clearcoated beads, lit by a warm key light that casts bead
   shadows plus a soft room environment for reflections.
 - *Textures are painted in code.* `walnut.ts` builds a full PBR walnut set (colour,
   normal and roughness maps) from growth rings bent into cathedral arches, fine fibre
-  streaks along the grain, open pores, and coordinates engraved into the height map.
-  `textures.ts` paints the felt fuzz and the gold embroidery. The embroidery
-  also writes a property map that makes the thread shiny like metal while the felt stays
-  matte. Nothing is downloaded, which beats even compressed (KTX2) image textures.
+  streaks along the grain, open pores, and coordinates engraved into the height map. The
+  frame rails take their grain along each side and meet the panel at fine dark mitre
+  joints. `turnedCupMaps` paints the lathe rings inside the cups. `textures.ts` paints the
+  lacquer (cloudy depth plus metallic flecks), the gold inlay lines and compass stars, and
+  a property map that makes the gold and flecks metallic while the lacquer stays satin. Nothing is downloaded, which beats even compressed (KTX2) image textures.
 - *Input:* a click becomes a ray from the camera. Arrows are tested first, then the ray
   is intersected with the board plane and converted to a cell (`layout.worldToCell`). A
   press that moves more than a few pixels is a camera drag, not a click. Hover previews
@@ -417,7 +429,7 @@ context, it falls back to the flat board and says so in the toolbar.
 **Styling.** The interface around the board is a modern dark UI: a sticky top bar,
 flat near-black cards with hairline borders, one typeface (Inter, self-hosted through
 `@fontsource-variable/inter` so the CSP's `font-src 'self'` still holds) and gold as the
-only accent. The board itself keeps its walnut, felt and gold artwork. The top bar, panel,
+only accent. The board itself keeps its walnut, lacquer, brass and gold artwork. The top bar, panel,
 toolbar, end banner and online cards use Tailwind CSS v4 utilities, with the palette
 defined once as theme colours in `styles/main.css`. Repeated widgets (`card`, `btn`,
 `btn-gold`, `btn-ghost`, `seg` segmented controls, `input`, `select`, `field-label`) are
@@ -503,9 +515,13 @@ same transaction as the final move, so a match can never be left between games. 
 finished game's `next_game` points at the new one, and its live update tells both
 browsers.
 
-**Ratings.** Only ranked matches are rated. When a match is decided, `commit_game_change`
-updates both players' Elo ratings (K = 32, scored 1 / ½ / 0 on the match result) and
-win/loss/draw counts in the same transaction. Casual games are unrated. Resigning a game
+**Ratings.** Only ranked matches are rated. When a match is decided, the game function
+works out player A's score from the margin (`matchScore` in `src/online/rating.ts`) and
+`commit_game_change` passes it to `rate_match`, which updates both players' Elo ratings,
+each with their own K-factor (40 while provisional, 20 after 10 matches), keeps them at
+or above 100, records both changes in `rating_history`, and updates win/loss/draw counts,
+all in the same transaction. `rating.ts` holds the rules and constants; the SQL repeats
+the K-factors and floor, so change both together. Casual games are unrated. Resigning a game
 gives the opponent that game; conceding a match gives them the match.
 
 **Leaving a game.** While a seated player uses the page, `ActivityWatcher` sends an

@@ -8,6 +8,7 @@
 import type { Player } from '../../src/core';
 import { addGameResult, leaderOf, matchOutcome, otherRole, sideOfA, type MatchResult, type MatchRole, type OnlineMatch } from '../../src/online/match';
 import type { OnlineGame, OnlineResult } from '../../src/online/protocol';
+import { matchScore } from '../../src/online/rating';
 import { TIME_CONTROLS } from '../../src/online/turnClock';
 
 /** The next game of a match, created already active by the store. */
@@ -27,6 +28,11 @@ export interface MatchUpdate {
   games_played: number;
   /** The match result if this game decided it, else null. */
   result: MatchResult | null;
+  /**
+   * Player A's rating score for the decided match (0 to 1, see matchScore in
+   * src/online/rating.ts), or null while the match goes on.
+   */
+  score: number | null;
   /** The game to play next, or null when the match is over. */
   next: NextGame | null;
 }
@@ -49,6 +55,7 @@ export function planMatchUpdate(
     points,
     games_played: gameNumber,
     result: outcome,
+    score: outcome ? matchScore(points, outcome, concededBy !== null) : null,
     next: outcome ? null : nextGame(match, gameNumber + 1),
   };
 }

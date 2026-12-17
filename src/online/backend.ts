@@ -12,6 +12,7 @@ import type { OnlineConfig } from './config';
 import type { GameMode, OnlineMatch } from './match';
 import type { SeekStatus } from './matchmaking';
 import type { GameErrorCode, GameRequest, GameResponse, OnlineGame, Profile } from './protocol';
+import { LEADERBOARD_MIN_MATCHES } from './rating';
 
 /** The reply to a matchmaking request: the game once paired, or the search's status (null: not searching). */
 export type SeekReply = { game: OnlineGame } | { seeking: SeekStatus | null };
@@ -347,10 +348,10 @@ class SupabaseBackend implements OnlineBackend {
     readError(error);
   }
 
-  /** Reads the top of the leaderboard. */
+  /** Reads the top of the leaderboard: players with at least LEADERBOARD_MIN_MATCHES rated matches. */
   async leaderboard(limit: number): Promise<Profile[]> {
     const { data, error } = await this.client.from('profiles').select('*')
-      .gt('games_played', 0).order('rating', { ascending: false }).limit(limit);
+      .gte('games_played', LEADERBOARD_MIN_MATCHES).order('rating', { ascending: false }).limit(limit);
     readError(error);
     return (data ?? []) as Profile[];
   }

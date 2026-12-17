@@ -90,11 +90,11 @@ describe.skipIf(!url || !anonKey || !serviceKey)('leaving a game on Supabase', (
     expect(await dave.send({ action: 'abandon', gameId: game.id })).toMatchObject({
       status: 'finished', result: { winner: 1, reason: 'abandon' }, next_game: null,
     });
-    expect(await dave.getMatch(game.match_id!)).toMatchObject({ status: 'finished', result: { winner: 'b' }, rating_delta: [-16, 16] });
+    expect(await dave.getMatch(game.match_id!)).toMatchObject({ status: 'finished', result: { winner: 'b' }, rating_delta: [-20, 20] });
     const [pc] = await carol.profiles([carolId]);
     const [pd] = await dave.profiles([dave.user()!.id]);
-    expect(pc).toMatchObject({ rating: 1184, losses: 1 });
-    expect(pd).toMatchObject({ rating: 1216, wins: 1 });
+    expect(pc).toMatchObject({ rating: 1180, losses: 1 });
+    expect(pd).toMatchObject({ rating: 1220, wins: 1 });
   }, 30_000);
 
   it('keeps activity private to the server', async () => {
