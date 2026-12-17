@@ -1,8 +1,10 @@
 /**
- * The small toolbar under the board: a "3D / Simple" board switch, a
- * "Top view / Tilted view" camera button for the 3D board, and a status note
- * (shown while the 3D board loads or after it falls back). Styled with
- * Tailwind utilities; it raises intents and never touches the boards itself.
+ * The small board toolbar, at the top of the side panel so it takes no
+ * height from the board: a "3D / Simple" board switch, a "Top view / Tilted
+ * view" camera button for the 3D board, and a status note (shown while the 3D
+ * board loads or after it falls back). Uses the shared `seg` and `btn-ghost`
+ * components from styles/main.css; it raises intents and never touches the
+ * boards itself.
  */
 import { htmlEl } from '../dom';
 import type { BoardMode } from './BoardSwitcher';
@@ -24,10 +26,6 @@ export interface ToolbarHandlers {
   onToggleView(): void;
 }
 
-/** Shared classes for the toolbar's segmented buttons. */
-const SEG = 'px-3 py-1.5 text-sm transition-colors duration-150 cursor-pointer disabled:cursor-not-allowed disabled:opacity-40 '
-  + 'text-ink-dim hover:text-ink aria-pressed:bg-royal aria-pressed:text-white aria-pressed:shadow-inner focus-visible:outline-2 focus-visible:outline-gold-hi';
-
 /** Renders the toolbar into a host element. */
 export class ViewToolbar {
   private readonly btn3d: HTMLButtonElement;
@@ -37,20 +35,20 @@ export class ViewToolbar {
 
   /** Builds the toolbar inside `host` and wires its buttons to `handlers`. */
   constructor(host: HTMLElement, handlers: ToolbarHandlers) {
-    this.btn3d = htmlEl('button', { type: 'button', class: SEG, title: 'Walnut board in 3D' }, ['3D']);
-    this.btnFlat = htmlEl('button', { type: 'button', class: `${SEG} border-l border-gold/30`, title: 'Flat board: lighter, and best for screen readers' }, ['Simple']);
+    this.btn3d = htmlEl('button', { type: 'button', title: 'Walnut board in 3D' }, ['3D']);
+    this.btnFlat = htmlEl('button', { type: 'button', title: 'Flat board: lighter, and best for screen readers' }, ['Simple']);
     this.btnView = htmlEl('button', {
       type: 'button',
-      class: 'btn-ghost text-sm',
+      class: 'btn-ghost h-[38px] rounded-xl',
       title: 'Switch between looking straight down and a tilted table view',
     }, ['Top view']);
-    this.status = htmlEl('span', { class: 'text-xs italic text-ink-faint animate-pulse', 'aria-live': 'polite' });
+    this.status = htmlEl('span', { class: 'text-xs text-ink-faint animate-pulse', 'aria-live': 'polite' });
     this.btn3d.addEventListener('click', () => handlers.onMode('3d'));
     this.btnFlat.addEventListener('click', () => handlers.onMode('flat'));
     this.btnView.addEventListener('click', () => handlers.onToggleView());
     host.append(htmlEl('div', { class: 'flex flex-wrap items-center gap-3' }, [
       htmlEl('div', {
-        class: 'inline-flex overflow-hidden rounded-lg border border-gold/45 bg-walnut-900/70 shadow-md backdrop-blur',
+        class: 'seg backdrop-blur',
         role: 'group',
         'aria-label': 'Board style',
       }, [this.btn3d, this.btnFlat]),

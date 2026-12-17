@@ -18,6 +18,10 @@ export interface OnlineActions {
   signIn(email: string, password: string): void;
   signUp(email: string, password: string, username: string): void;
   signOut(): void;
+  /** Leaves for Google's sign-in page. */
+  signInWithGoogle(): void;
+  /** Sets the username of an account made through Google. */
+  chooseUsername(username: string): void;
   /** Opens the "forgot your password?" screen, with `email` filled in if the player typed one. */
   openForgotPassword(email: string): void;
   /** Leaves the "forgot your password?" screen for the sign-in form. */
@@ -112,12 +116,20 @@ const CAPTCHA_NOTES: Record<CaptchaStatus, string | null> = {
 /** Tone of the one-line message under the card's content. */
 export type MessageTone = 'info' | 'error';
 
-/** Shared Tailwind classes. */
-const LABEL = 'flex flex-col gap-1 text-xs uppercase tracking-wider text-ink-faint';
-const INPUT = 'rounded-md border border-gold/40 bg-walnut-900 px-2 py-1.5 text-sm normal-case tracking-normal text-ink '
-  + 'placeholder:text-ink-faint focus-visible:outline-2 focus-visible:outline-gold-hi';
-const HEADING = 'mb-2 font-serif text-base tracking-[0.08em] text-gold [font-variant:small-caps]';
-const LINK = 'text-sm text-gold underline-offset-2 hover:underline';
+/** Shared component classes (defined once in styles/main.css, so online screens match the panel). */
+const LABEL = 'field-label';
+const INPUT = 'input';
+const SELECT = 'select';
+const HEADING = 'card-title';
+const LINK = 'link';
+
+/** Google's "G" mark (fill, path), from Google's sign-in branding guidelines. */
+const GOOGLE_MARK: [string, string][] = [
+  ['#EA4335', 'M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z'],
+  ['#4285F4', 'M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z'],
+  ['#FBBC05', 'M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z'],
+  ['#34A853', 'M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z'],
+];
 
 /** Shortest password the forms accept (Supabase checks its own minimum too). */
 export const MIN_PASSWORD_LENGTH = 8;
@@ -159,16 +171,17 @@ export class OnlineView {
 
   /** Shows a short "please wait" line, e.g. while connecting. */
   showLoading(text: string): void {
-    this.setBody([htmlEl('p', { class: 'animate-pulse text-sm italic text-ink-dim' }, [text])]);
+    this.setBody([htmlEl('p', { class: 'animate-pulse text-sm text-ink-dim' }, [text])]);
   }
 
   /**
    * Shows the sign-in / create-account form. `hint` explains why (e.g. an
    * invite link needs an account). With `captcha`, the form gets an empty
    * slot for the human check, which is returned for the caller to fill, and
-   * its submit button stays off until setCaptchaStatus('ready').
+   * its submit button stays off until setCaptchaStatus('ready'). With
+   * `google`, a "Continue with Google" button sits above the form.
    */
-  showSignedOut(hint: string | null, captcha = false): HTMLElement | null {
+  showSignedOut(hint: string | null, captcha = false, google = false): HTMLElement | null {
     let signUp = false;
     const email = htmlEl('input', { type: 'email', name: 'email', autocomplete: 'email', required: '', class: INPUT });
     const password = htmlEl('input', {
@@ -213,7 +226,8 @@ export class OnlineView {
       else this.actions.signIn(email.value.trim(), password.value);
     });
     const intro = hint ?? 'Sign in to play other people, keep your record and climb the leaderboard.';
-    this.setBody([htmlEl('p', { class: 'text-sm text-ink-dim' }, [intro]), form]);
+    const googleRow = google ? [this.googleButton(), htmlEl('p', { class: 'text-center text-xs text-ink-faint' }, ['or'])] : [];
+    this.setBody([htmlEl('p', { class: 'text-sm text-ink-dim' }, [intro]), ...googleRow, form]);
     this.authSubmit = submit;
     this.captchaNote = note;
     if (captcha) this.setCaptchaStatus('pending');
@@ -282,6 +296,37 @@ export class OnlineView {
     this.setBody([htmlEl('p', { class: 'text-sm text-ink-dim' }, [`Choose a new password${who}.`]), form]);
   }
 
+  /**
+   * Asks a player who signed in with Google for their public username. The
+   * field starts empty (their Google name is not suggested, so it is never
+   * published by accident); `current` is the placeholder name they can keep.
+   */
+  showChooseUsername(current: string | null): void {
+    const username = htmlEl('input', {
+      type: 'text', name: 'username', autocomplete: 'username', required: '', minlength: 3, maxlength: 20,
+      pattern: USERNAME_PATTERN.source.slice(1, -1), placeholder: 'letters, digits, _', class: INPUT,
+    });
+    const submit = htmlEl('button', { type: 'submit', class: 'btn btn-gold' }, ['Save username']);
+    const form = htmlEl('form', { class: 'flex flex-col gap-2.5' }, [
+      htmlEl('label', { class: LABEL }, ['Username', username]),
+      submit,
+    ]);
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      this.actions.chooseUsername(username.value.trim());
+    });
+    const children: HTMLElement[] = [
+      htmlEl('p', { class: 'text-sm text-ink-dim' }, ['Welcome! Choose the name other players will see on the board and the leaderboard.']),
+      form,
+    ];
+    if (current) {
+      const keep = htmlEl('button', { type: 'button', class: `${LINK} self-start` }, [`Keep ${current}`]);
+      keep.addEventListener('click', () => this.actions.chooseUsername(current));
+      children.push(keep);
+    }
+    this.setBody(children);
+  }
+
   /** Shows the human check's state and allows submitting only while it holds a fresh token. */
   setCaptchaStatus(status: CaptchaStatus): void {
     if (!this.authSubmit || !this.captchaNote) return;
@@ -295,15 +340,15 @@ export class OnlineView {
   showLobby(model: LobbyModel): void {
     const p = model.profile;
     const who = htmlEl('div', { class: 'flex items-baseline justify-between gap-2' }, [
-      htmlEl('span', { class: 'font-serif text-lg text-ink' }, [p?.username ?? '…']),
+      htmlEl('span', { class: 'text-lg font-semibold text-ink' }, [p?.username ?? '…']),
       htmlEl('span', { class: 'text-sm text-ink-dim tabular-nums' }, [p ? `Rating ${p.rating} · ${record(p)}` : '']),
     ]);
 
-    const side = htmlEl('select', { name: 'side', class: INPUT }, [
+    const side = htmlEl('select', { name: 'side', class: SELECT }, [
       htmlEl('option', { value: '0' }, ['Dark (moves first)']),
       htmlEl('option', { value: '1' }, ['Light']),
     ]);
-    const mode = htmlEl('select', { name: 'mode', class: INPUT }, [
+    const mode = htmlEl('select', { name: 'mode', class: SELECT }, [
       htmlEl('option', { value: 'ranked' }, [describeMode('ranked')]),
       htmlEl('option', { value: 'casual' }, [describeMode('casual')]),
     ]);
@@ -336,11 +381,11 @@ export class OnlineView {
       htmlEl('label', { class: LABEL }, ['Game type', mode]),
       find,
       htmlEl('p', { class: '-mt-1.5 text-xs text-ink-faint' }, ['Plays someone who is also looking: ranked by similar rating. Colours are drawn at random.']),
-      htmlEl('h3', { class: 'text-xs uppercase tracking-wider text-ink-faint' }, ['Or invite a friend']),
+      htmlEl('h3', { class: 'text-xs font-medium text-ink-faint' }, ['Or invite a friend']),
       htmlEl('div', { class: 'grid grid-cols-[1fr_auto] items-end gap-2' }, [htmlEl('label', { class: LABEL }, ['You play (first game)', side]), create]),
       joinForm,
       ...(games.length ? [htmlEl('div', { class: 'flex flex-col gap-1.5' }, [
-        htmlEl('h3', { class: 'text-xs uppercase tracking-wider text-ink-faint' }, ['Your games']), ...games,
+        htmlEl('h3', { class: 'text-xs font-medium text-ink-faint' }, ['Your games']), ...games,
       ])] : []),
       signOut,
     ]);
@@ -352,10 +397,10 @@ export class OnlineView {
    * updates go through updateSearch, which changes only the lines that move.
    */
   showSearch(model: SearchModel): void {
-    const time = htmlEl('p', { class: 'animate-pulse font-serif text-lg text-ink', 'data-search': '' });
+    const time = htmlEl('p', { class: 'animate-pulse text-lg font-semibold text-ink tabular-nums', 'data-search': '' });
     const range = htmlEl('p', { class: 'text-sm text-ink-dim tabular-nums' });
     this.setBody([
-      htmlEl('p', { class: 'text-xs uppercase tracking-wider text-ink-faint' }, [describeMode(model.mode)]),
+      htmlEl('p', { class: 'text-xs font-medium text-ink-faint' }, [describeMode(model.mode)]),
       time,
       range,
       this.button('Cancel search', () => this.actions.cancelSearch()),
@@ -387,7 +432,7 @@ export class OnlineView {
       const profile = players[p];
       const name = profile?.username ?? (game[p === 0 ? 'dark' : 'light'] ? '…' : 'Open seat');
       const delta = game.rating_delta ? game.rating_delta[p] : null;
-      const clock = htmlEl('span', { class: 'font-serif text-lg tabular-nums text-ink-dim', 'data-clock': PLAYER_NAMES[p] }, [formatClock(game.clock_ms[p])]);
+      const clock = htmlEl('span', { class: 'text-lg font-semibold tabular-nums text-ink-dim', 'data-clock': PLAYER_NAMES[p] }, [formatClock(game.clock_ms[p])]);
       clocks.push(clock);
       return htmlEl('div', { class: 'flex flex-col' }, [
         htmlEl('span', { class: 'flex items-center gap-1.5' }, [
@@ -479,7 +524,7 @@ export class OnlineView {
   showLeaderboard(top: Profile[], meId: string | null): void {
     clearChildren(this.board);
     if (top.length === 0) {
-      this.board.append(htmlEl('li', { class: 'italic text-ink-faint' }, ['No ranked games yet. Be the first!']));
+      this.board.append(htmlEl('li', { class: 'text-ink-faint' }, ['No ranked games yet. Be the first!']));
       return;
     }
     top.forEach((p, i) => {
@@ -510,6 +555,26 @@ export class OnlineView {
     this.searchLines = null;
     clearChildren(this.body);
     this.body.append(...children);
+  }
+
+  /** Makes the "Continue with Google" button, with Google's four-colour mark. */
+  private googleButton(): HTMLButtonElement {
+    const btn = this.button('Continue with Google', () => this.actions.signInWithGoogle());
+    btn.classList.add('flex', 'items-center', 'justify-center', 'gap-2');
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('viewBox', '0 0 48 48');
+    svg.setAttribute('width', '18');
+    svg.setAttribute('height', '18');
+    svg.setAttribute('aria-hidden', 'true');
+    for (const [fill, d] of GOOGLE_MARK) {
+      const path = document.createElementNS(ns, 'path');
+      path.setAttribute('fill', fill);
+      path.setAttribute('d', d);
+      svg.append(path);
+    }
+    btn.prepend(svg);
+    return btn;
   }
 
   /** Makes a button that calls `onClick`. */
@@ -623,13 +688,13 @@ export function describeMatchEnd(model: MatchModel): string {
 /** The card's first line: the kind of game, and for a ranked game its number and the match score. */
 function gameHeading(model: GameModel): HTMLElement {
   const { game, match } = model;
-  const line = 'text-xs uppercase tracking-wider text-ink-faint';
+  const line = 'text-xs font-medium text-ink-faint';
   if (game.mode !== 'ranked') {
     return htmlEl('p', { class: line }, [`Casual game · ${describeTimeControl(TIME_CONTROLS.casual)} · unrated`]);
   }
   const which = game.match_game ? ` · game ${game.match_game} of ${MATCH_GAMES}` : ` · best of ${MATCH_GAMES}`;
   return htmlEl('div', { class: 'flex flex-col gap-0.5' }, [
     htmlEl('p', { class: line }, [`Ranked match${which} · ${describeTimeControl(TIME_CONTROLS.ranked)}`]),
-    ...(match ? [htmlEl('p', { class: 'font-serif text-base text-ink tabular-nums', 'data-score': '' }, [describeScore(match)])] : []),
+    ...(match ? [htmlEl('p', { class: 'text-base font-semibold text-ink tabular-nums', 'data-score': '' }, [describeScore(match)])] : []),
   ]);
 }

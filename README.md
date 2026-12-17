@@ -15,7 +15,7 @@ glossy and cast shadows into the cups, and sowing is animated like a hand droppi
 bead per cup. A lighter **Simple** (flat SVG) board is one click away, and is used
 automatically where 3D isn't available.
 
-**Play it now:** https://pratim99.github.io/Sown/
+**Play it now:** https://wellssown.com
 
 ## Quick start
 
@@ -46,6 +46,14 @@ up, and to GitHub Pages until then (and, once configured, it also updates the on
 backend; see [Online play: setup](#online-play-setup) and [Cloudflare: setup](#cloudflare-setup)). It must be served over http, not opened from disk,
 because the computer opponent runs in a module Web Worker.
 
+**The old GitHub Pages address.** The game used to live at `https://pratim99.github.io/Sown/`.
+Once it deploys to Cloudflare, each deploy replaces that copy with a small "Sown has moved"
+page (`deploy/redirectPage.ts`, written by `scripts/build-redirect.mjs`) instead of an
+outdated game. It forwards to the game's address (`https://wellssown.com`, see [Domain](#domain-wellssowncom)) at once and keeps the query string and
+fragment, so old bookmarks, invite links (`?game=CODE`) and links in emails sent before
+the move all still work; it is also served for every other old path, tells search engines
+the new address, and works without JavaScript.
+
 ## The rules in one minute
 
 - **Board:** a 10 x 10 grid. The middle 8 x 8 is the **field** (squares a1 to h8). The 36
@@ -72,7 +80,7 @@ game's first name, Five Wells; the rules are the same).
 
 - **Mode:** pick *2 players* (pass and play on one screen), *vs Computer* (then choose
   your side and a level: easy, medium, hard) or *Online* (see below). Settings are remembered.
-- **Board style** (toolbar under the board): *3D* or *Simple*. In 3D, **Top view** looks
+- **Board style** (toolbar at the top of the side panel): *3D* or *Simple*. In 3D, **Top view** looks
   straight down so bead counts read like the flat board, and **Tilted view** returns to the
   table view. With a mouse you can also drag to tilt and turn the board and scroll to zoom.
   On touch screens dragging scrolls the page instead, so use the view button. The choice is
@@ -90,8 +98,13 @@ game's first name, Five Wells; the rules are the same).
 ### Playing online
 
 - Press **Sign in to play online** under the title (or choose the **Online** mode), then sign
-  in or create an account (email, password, username). Once signed in, that button shows
-  your username and rating and takes you back to your online lobby.
+  in or create an account (email, password, username), or press **Continue with Google**.
+  Once signed in, that button shows your username and rating and takes you back to your
+  online lobby.
+- **Google accounts** choose their public username the first time (or keep the
+  `player_…` name they were given). Your Google name is never shown to other players
+  unless you type it in yourself. The Google button appears only when Google sign-in is
+  turned on in the Supabase project (see [Google sign-in: setup](#google-sign-in-setup)).
 - **Forgot your password?** under the sign-in form emails you a reset link. The link opens
   the game signed in and asks for a new password (typed twice) before anything else; then
   you are back in your lobby. Each link works once and expires after an hour. **Cancel and
@@ -149,13 +162,15 @@ match, for game 1; they swap every game as usual).
 
 ```
 sown/
-├── index.html              Page shell: board, board toolbar and panel containers
+├── index.html              Page shell: top bar, board (as large as the window allows), panel with board toolbar
 ├── vite.config.ts          Build: Tailwind plugin, worker format, relative base path
 ├── .env.example            Online settings for local development (copy to .env.local)
 ├── deploy/
-│   └── headers.ts          Security headers (CSP and others) written to dist/_headers at build
+│   ├── headers.ts          Security headers (CSP and others) written to dist/_headers at build
+│   └── redirectPage.ts     The "Sown has moved" page that replaces the old GitHub Pages copy
 ├── scripts/
-│   └── build-functions.mjs Bundles server/functions/*.ts into supabase/functions/*/index.js
+│   ├── build-functions.mjs Bundles server/functions/*.ts into supabase/functions/*/index.js
+│   └── build-redirect.mjs  Writes the redirect site for the old GitHub Pages address
 ├── server/                 Online play, server side (runs as a Supabase Edge Function)
 │   ├── game/
 │   │   ├── service.ts      Create / join / move / resign / cancel, checked by the rules engine and the clock
@@ -204,7 +219,7 @@ sown/
 │   │   ├── notation.ts     Move-log text and status strings
 │   │   ├── settings.ts     Mode, side and level settings
 │   │   ├── storage.ts      Saved preferences in localStorage, carrying over pre-rename keys
-│   │   ├── Wordmark.ts     The gold SVG wordmark at the top of the panel
+│   │   ├── Wordmark.ts     Logomark and name shown in the top bar
 │   │   ├── dom.ts          Small typed DOM and SVG helpers
 │   │   ├── online/         The online cards
 │   │   │   ├── OnlineCoordinator.ts  Sign-in, lobby, live game, ordered move sending
@@ -248,6 +263,7 @@ sown/
     │   ├── turnClock.test.ts   Chess clocks: charging, increments, late moves, timeout claims
     │   ├── turnstile.test.ts   The human check: tokens, single use, expiry, script loading
     │   ├── passwordReset.test.ts  Reading email-link results, friendly auth error messages
+    │   ├── googleSignIn.test.ts   When a signed-in account still has to choose a username
     │   ├── memoryStore.ts      In-memory GameStore used by the unit tests
     │   ├── memoryRateLimiter.ts  In-memory RateLimiter with a controllable clock
     │   ├── memoryQueue.ts      In-memory QueueStore that creates games in a MemoryStore
@@ -257,13 +273,17 @@ sown/
     │   ├── security.integration.test.ts  Private invite codes, deleted accounts, bad ids
     │   ├── turnClock.integration.test.ts  Clocks charged and enforced by the real database
     │   ├── rankedMatch.integration.test.ts  A whole ranked match, rated once, on the real stack
-    │   └── passwordReset.integration.test.ts  Real reset email, single-use link, new password works
+    │   ├── passwordReset.integration.test.ts  Real reset email, single-use link, new password works
+    │   └── googleSignIn.integration.test.ts   Google is offered, the redirect to Google, choosing a username
     ├── deploy/
-    │   └── headers.test.ts     The generated security headers allow exactly what the build uses
+    │   ├── headers.test.ts     The generated security headers allow exactly what the build uses
+    │   └── redirectPage.test.ts  The redirect page: https only, escaping, fallbacks
     ├── e2e/
     │   ├── online.e2e.mjs      Two browsers play a ranked match through the real UI
     │   ├── passwordReset.e2e.mjs  Forgot password, real email, new password, through the real UI
-    │   └── matchmaking.e2e.mjs  Browsers find each other with Find opponent, cancel, close mid-search
+    │   ├── googleSignIn.e2e.mjs   Google button up to Google's door; a Google account picks its username
+    │   ├── redirect.e2e.mjs       Old GitHub Pages links land on the new address, query and fragment kept
+    │   └── matchmaking.e2e.mjs    Browsers find each other with Find opponent, cancel, close mid-search
     ├── bench.test.ts       Optional match benchmark (BENCH=1)
     ├── ttbench.test.ts     Optional search-speed benchmark (BENCH=1)
     └── helpers.ts          Test helpers to build positions and play games
@@ -374,17 +394,22 @@ context, it falls back to the flat board and says so in the toolbar.
 - *Animation:* a placed bead drops in with a small bounce. A sow lifts the beads out of
   the origin cup, then the "hand" hops cell to cell, dropping one bead into each.
 
-**Styling.** The panel, toolbar and end banner use Tailwind CSS v4 utilities, with the
-game's palette (walnut, royal, gold, crimson, emerald) defined once as theme colours in
-`styles/main.css`. Small animations use Motion's `animateMini` (Web Animations API):
+**Styling.** The interface around the board is a modern dark UI: a sticky top bar,
+flat near-black cards with hairline borders, one typeface (Inter, self-hosted through
+`@fontsource-variable/inter` so the CSP's `font-src 'self'` still holds) and gold as the
+only accent. The board itself keeps its walnut, felt and gold artwork. The top bar, panel,
+toolbar, end banner and online cards use Tailwind CSS v4 utilities, with the palette
+defined once as theme colours in `styles/main.css`. Repeated widgets (`card`, `btn`,
+`btn-gold`, `btn-ghost`, `seg` segmented controls, `input`, `select`, `field-label`) are
+defined there once, so every screen shares the same shapes. Small animations use Motion's `animateMini` (Web Animations API):
 captured wells pop in the score card, the status line fades to new text, new log lines
 slide in, the end banner springs in, and the 3D board cross-fades over the flat one.
 Everything respects the system "reduce motion" setting.
 
 **Name and wordmark.** The game's name, tagline and localStorage prefix live in
-`src/brand.ts`, so a rename touches one file. The panel's title is an SVG wordmark
-(`ui/Wordmark.ts`): the name in the serif typeface with a brushed-gold gradient, over a
-trail of gold beads that shrink as they go, like a stack being sown. Saved preferences
+`src/brand.ts`, so a rename touches one file. The top bar shows the wordmark
+(`ui/Wordmark.ts`): a small logomark (a blue felt cup in a gold ring holding one bead,
+as on the entry ring) beside the name set in the UI typeface. Saved preferences
 (mode, board style, current online game) are stored under `sown.*` keys by `ui/storage.ts`;
 values a player saved under the old `five-wells.*` keys are moved over the first time they
 are read, so nobody loses their settings after the rename.
@@ -508,6 +533,20 @@ the address, which is explained in plain words and then removed from the address
 Supabase limits how often one address can ask (once a minute) and how many emails the
 project sends per hour.
 
+**Google sign-in.** Also run by Supabase Auth. When the lobby connects it reads the
+project's public auth settings (`/auth/v1/settings`), and shows **Continue with Google**
+only if Google is turned on there, so no extra build setting is needed.
+`signInWithOAuth` sends the page to Supabase, which sends it on to Google; after the player
+picks their Google account, Google returns to Supabase, which returns to the game with a
+session in the address, exactly like an email link. The first Google sign-in creates the
+account and, through the same database trigger as email sign-ups, a profile named
+`player_` plus 8 characters of the account id. An account whose provider isn't email and
+whose metadata has no `username` (`authUserOf` in `backend.ts`) is shown only the
+*choose your username* form until it saves one; the name is written to the profile and to
+the account's metadata, so it is asked once. If a Google account uses the same verified
+email as an existing account, Supabase links the two. Turnstile doesn't apply here: Google
+does its own bot checks.
+
 **Sharing the rules engine.** `scripts/build-functions.mjs` bundles `server/functions/game.ts`
 together with `src/core` and supabase-js into one file for Supabase's Deno runtime, so the
 server and the browser run the identical rules.
@@ -528,9 +567,11 @@ modified browser cannot switch them off.
    which absorbs denial-of-service floods for free and caches the game's files close to
    every player. `deploy/headers.ts` writes a `_headers` file into each build, and
    Cloudflare sends these headers with every page:
-   - a **Content Security Policy** that lets the page load scripts only from itself and
-     Cloudflare Turnstile, and connect only to itself and this build's Supabase project
-     (its https API and wss live-update socket). An injected script, a hijacked
+   - a **Content Security Policy** that lets the page load scripts only from itself,
+     Cloudflare Turnstile and Cloudflare Web Analytics, and connect only to itself, this
+     build's Supabase project (its https API and wss live-update socket) and Web
+     Analytics' beacon. Web Analytics (visitor stats, no cookies) is added to the page by
+     Cloudflare itself; see it under *Analytics & Logs > Web Analytics* in the dashboard. An injected script, a hijacked
      third-party file or an attempt to send data elsewhere is refused by the browser;
    - `X-Frame-Options: DENY` and `frame-ancestors 'none'` (no clickjacking in a frame),
      HSTS (always https), `nosniff`, a strict referrer policy, and a permissions policy
@@ -571,8 +612,9 @@ Supabase Auth adds its own per-IP limits on sign-ups, sign-ins and emails.
    `https://xxxx.supabase.co`) and the database password you chose.
 2. In Supabase, open *Account > Access Tokens* and create a token for GitHub Actions.
 3. In Supabase *Authentication > URL Configuration*, set **Site URL** to the game's address
-   (`https://sown-7ih.pages.dev`) and add `https://sown-7ih.pages.dev/**` under **Redirect
-   URLs** (password reset and confirmation links may only return to listed addresses).
+   (`https://wellssown.com`) and add `https://wellssown.com/**`, `https://www.wellssown.com/**`
+   and `https://sown-7ih.pages.dev/**` under **Redirect URLs** (password reset and
+   confirmation links may only return to listed addresses).
    Then set up an email provider (next section): Supabase's built-in sender only
    delivers to members of your Supabase team, two emails an hour, so password reset
    emails would not reach players without it. Until it is set up, keep **Confirm email**
@@ -621,12 +663,43 @@ Accounts created locally need no email confirmation. With the stack and `npm run
   SUPABASE_TEST_MAILPIT_URL=http://127.0.0.1:54324 npx vitest run tests/online`. Emails the
   local stack sends never leave your machine; they land in its inbox (Mailpit) at
   http://127.0.0.1:54324, where the password reset tests read them.
-- End-to-end tests through the real UI (a ranked match between two browsers, and a
-  password reset): `npm run test:e2e`
+- End-to-end tests through the real UI (a ranked match between two browsers, a password
+  reset, and Google sign-in up to Google's page): `npm run test:e2e` (the Google test also
+  needs `SUPABASE_TEST_SERVICE_KEY`)
 
 Both also run automatically on every pull request (`.github/workflows/test.yml`), against a
 fresh local Supabase stack. In CI the integration test is required, so it fails instead of
 skipping if the stack's settings are missing. Nothing in these tests is mocked.
+
+### Google sign-in: setup
+
+One-time steps for the repository owner. Until they are done the Google button simply
+doesn't appear. Google's console is at https://console.cloud.google.com.
+
+1. Create a Google Cloud project (top bar > project picker > **New project**, e.g. "Sown").
+2. Open **Google Auth Platform** (search for it in the top bar) and click **Get started**:
+   app name `Sown`, your support email, audience **External**, your contact email. Finish.
+3. **Data Access > Add or remove scopes**: tick `openid`, `.../auth/userinfo.email` and
+   `.../auth/userinfo.profile`. Save. (These are not "sensitive" scopes, so no Google
+   review is needed for them.)
+4. **Audience > Publish app**, so anyone with a Google account can sign in (while it is
+   "Testing", only the test users you list can).
+5. **Clients > Create client**: type **Web application**, name `Sown web`.
+   - **Authorized JavaScript origins**: `https://wellssown.com`, `https://www.wellssown.com`
+     and `https://sown-7ih.pages.dev`.
+   - **Authorized redirect URIs**: `https://nsbgnsejongnvenuugcr.supabase.co/auth/v1/callback`
+     (the callback URL that Supabase's Google page shows).
+   Create, then copy the **Client ID** and **Client secret**.
+6. In Supabase, *Authentication > Sign In / Providers > Google*: turn it on, paste the
+   Client ID and Client secret, save.
+7. Optional: **Branding** in Google's console adds a logo and links to your home page and
+   privacy policy on the consent screen. Google reviews branding, which takes a few days;
+   sign-in works meanwhile (the screen shows the Supabase project address instead).
+
+No GitHub variable or redeploy is needed: the game asks Supabase which sign-in methods are
+on. The local stack (`supabase/config.jsonc`) has Google on with a placeholder client, so
+the tests can check everything up to Google's own page; a real Google sign-in needs real
+credentials.
 
 ### Cloudflare: setup
 
@@ -634,8 +707,8 @@ One-time steps for the repository owner. Until steps 4 and 5 are done the site k
 deploying to GitHub Pages, and until steps 1 to 3 are done sign-in has no human check.
 
 1. Create a free Cloudflare account. In the dashboard open **Turnstile > Add widget**:
-   name it "Sown", add the hostnames the game is served from (`sown.pages.dev`,
-   `pratim99.github.io`, `localhost` for development, and any custom domain), choose
+   name it "Sown", add the hostnames the game is served from (`wellssown.com`,
+   `www.wellssown.com`, `sown-7ih.pages.dev`, and `localhost` for development), choose
    **Managed** mode, and create it. Note the **site key** and the **secret key**.
 2. In Supabase, open *Authentication > Attack Protection* (Bot and Abuse Protection), turn
    on **Enable CAPTCHA protection**, choose **Turnstile**, paste the **secret key** and save.
@@ -652,9 +725,45 @@ deploying to GitHub Pages, and until steps 1 to 3 are done sign-in has no human 
 7. In Supabase *Authentication > URL Configuration*, set **Site URL** to the new address
    and add it under **Redirect URLs**, so confirmation emails link to the right place.
 
-Later, a custom domain can be added under *Workers & Pages > sown > Custom domains*
-(add it to the Turnstile widget's hostnames too). With the domain on Cloudflare, its
-dashboard also offers WAF and rate-limiting rules in front of the whole site.
+With the domain on Cloudflare, its dashboard also offers WAF and rate-limiting rules in
+front of the whole site.
+
+### Domain: wellssown.com
+
+The game's home is `https://wellssown.com` (registered with Cloudflare Registrar). The
+Pages address `https://sown-7ih.pages.dev` keeps serving the same site, so links to it
+still work. In the repository the address appears in:
+
+- `index.html`: the canonical link, so search engines list `wellssown.com` and not the
+  `pages.dev` copy.
+- `.github/workflows/deploy.yml`: `SITE_URL` is where the old GitHub Pages address forwards
+  to. It is the repository variable `SITE_URL` when set, otherwise `https://wellssown.com`.
+- `supabase/config.jsonc`: the local stack's allowed return addresses, kept in step with
+  the hosted project.
+
+Nothing else needs it: the security headers only allow `'self'`, and sign-in links return
+to whatever address the player is on. Signed-in sessions and saved settings belong to one
+address, so a player who moves from `pages.dev` to `wellssown.com` signs in once more.
+
+One-time steps for the repository owner, all in dashboards:
+
+1. Cloudflare, *Workers & Pages > sown > Custom domains > Set up a custom domain*: add
+   `wellssown.com`, then again for `www.wellssown.com`. Because the domain's DNS is on
+   Cloudflare, the records and certificate are created for you; wait until both show
+   **Active**.
+2. Cloudflare, *wellssown.com > Rules > Redirect Rules > Create rule > Templates >
+   Redirect from WWW to Root*, status 301, preserve query string. One address means one
+   sign-in and one set of saved settings for each player.
+3. Supabase *Authentication > URL Configuration*: **Site URL** `https://wellssown.com`;
+   **Redirect URLs** `https://wellssown.com/**`, `https://www.wellssown.com/**`, keeping
+   `https://sown-7ih.pages.dev/**`.
+4. Google Cloud console, *Google Auth Platform > Clients > Sown web*: add
+   `https://wellssown.com` and `https://www.wellssown.com` to **Authorized JavaScript
+   origins** (keep the `pages.dev` one; the redirect URI stays the Supabase callback).
+   Optional: under *Branding*, set the home page to `https://wellssown.com` and add
+   `wellssown.com` as an authorized domain.
+5. Cloudflare, *Turnstile > Sown > Settings > Hostname management*: add `wellssown.com`
+   and `www.wellssown.com`.
 
 **Local development with Turnstile.** Leave `VITE_TURNSTILE_SITE_KEY` empty to skip the
 check (the local Supabase stack has captcha off). To see the widget locally, use
@@ -671,4 +780,4 @@ This is a playtesting build. Ideas for later:
 - Online: spectating
 - Matchmaking: abort a paired game if the first move is not made within a short time, so a
   player who vanishes right after being paired does not cost the other a whole clock
-- Online: sign in with Google or GitHub
+- Online: sign in with GitHub or Apple

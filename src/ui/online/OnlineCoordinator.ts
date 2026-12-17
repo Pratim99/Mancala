@@ -14,6 +14,9 @@
  * check on the sign-in and password reset forms and sends its token with
  * each attempt.
  *
+ * Google sign-in: when the Supabase project has Google turned on, the form
+ * offers "Continue with Google". A new Google account first picks a username.
+ *
  * Password reset: "Forgot your password?" emails a link; the link opens this
  * page signed in for recovery, and the player must choose a new password
  * before anything else.
@@ -24,7 +27,7 @@
  */
 import { PLAYER_NAMES, type Move, type Player } from '../../core';
 import { withoutAuthParams } from '../../online/authRedirect';
-import { OnlineError, createSupabaseBackend, type AuthUser, type OnlineBackend } from '../../online/backend';
+import { OnlineError, createSupabaseBackend, type AuthProviders, type AuthUser, type OnlineBackend } from '../../online/backend';
 import type { OnlineConfig } from '../../online/config';
 import { roleOf, type GameMode, type OnlineMatch } from '../../online/match';
 import { isNewer, normalizeCode, sideOf, type GameRequest, type OnlineGame, type Profile } from '../../online/protocol';
@@ -94,6 +97,8 @@ export class OnlineCoordinator implements OnlineActions {
   private captcha: Captcha | null = null;
   /** The search for an opponent ("Find opponent"), created once connected. */
   private matchmaker: Matchmaker | null = null;
+  /** The project's other sign-in methods, read once after connecting. */
+  private providers: AuthProviders = { google: false };
 
   /** Creates the cards in the panel slots; nothing touches the network until activate(). */
   constructor(
@@ -130,7 +135,7 @@ export class OnlineCoordinator implements OnlineActions {
 
   /** Loads supabase-js and restores any saved session, once. */
   private connect(): Promise<OnlineBackend> {
-    this.connecting ??= createSupabaseBackend(this.config).then((backend) => {
+    this.connecting ??= createSupabaseBackend(this.config).then(async (backend) => {
       this.backend = backend;
       this.matchmaker = new Matchmaker(backend, {
         onStatus: (model) => this.view.updateSearch(model),
@@ -140,6 +145,7 @@ export class OnlineCoordinator implements OnlineActions {
           void this.showLobby();
         },
       });
+      this.providers = await backend.providers();
       backend.onAuthChange((user) => {
         if (this.active) void this.enter(user);
       });
@@ -167,6 +173,12 @@ export class OnlineCoordinator implements OnlineActions {
       this.closeGame();
       this.board.clearOnlineGame();
       this.view.showSetPassword(user.email);
+      return;
+    }
+    if (user.needsUsername) {
+      // A new Google account: its public name comes first.
+      await this.loadProfiles([user.id], true).catch(() => {});
+      this.view.showChooseUsername(this.profiles.get(user.id)?.username ?? null);
       return;
     }
     void this.refreshAccount();
@@ -216,6 +228,22 @@ export class OnlineCoordinator implements OnlineActions {
     this.closeGame();
     saveCurrentGame(null);
     this.backend!.signOut().catch((err) => this.fail(err));
+  }
+
+  /** Leaves for Google's sign-in page (the page reloads signed in when Google sends the player back). */
+  signInWithGoogle(): void {
+    this.view.setMessage('Opening Google…');
+    this.backend!.signInWithGoogle().catch((err) => this.fail(err));
+  }
+
+  /** Saves the username a new Google account chose, then carries on as after any sign-in. */
+  chooseUsername(username: string): void {
+    this.view.setMessage('Saving…');
+    this.backend!.chooseUsername(username).then(async () => {
+      this.view.setMessage(null);
+      await this.loadProfiles([this.backend!.user()!.id], true).catch(() => {});
+      await this.enter(this.backend!.user());
+    }, (err) => this.fail(err));
   }
 
   /** Switches the signed-out card to the "forgot your password?" form. */
@@ -596,7 +624,7 @@ export class OnlineCoordinator implements OnlineActions {
   /** Shows the sign-in form (with the human check when configured). */
   private showSignInForm(): void {
     const hint = this.pendingInvite ? 'Sign in or create an account to join the game you were invited to.' : null;
-    const slot = this.view.showSignedOut(hint, Boolean(this.config.turnstileSiteKey));
+    const slot = this.view.showSignedOut(hint, Boolean(this.config.turnstileSiteKey), this.providers.google);
     if (slot) void this.mountCaptcha(slot, 'auth');
   }
 

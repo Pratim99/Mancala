@@ -4,7 +4,14 @@
  * format Cloudflare Pages reads.
  */
 import { describe, expect, it } from 'vitest';
-import { TURNSTILE_ORIGIN, contentSecurityPolicy, headersFile, supabaseOrigins } from '../../deploy/headers';
+import {
+  TURNSTILE_ORIGIN,
+  WEB_ANALYTICS_BEACON_ORIGIN,
+  WEB_ANALYTICS_SCRIPT_ORIGIN,
+  contentSecurityPolicy,
+  headersFile,
+  supabaseOrigins,
+} from '../../deploy/headers';
 
 /** Splits a CSP string into a map of directive name to its values. */
 function parseCsp(csp: string): Map<string, string[]> {
@@ -32,11 +39,11 @@ describe('supabaseOrigins', () => {
 });
 
 describe('contentSecurityPolicy', () => {
-  it('locks an offline-only build to its own files', () => {
+  it('locks an offline-only build to its own files and Cloudflare Web Analytics', () => {
     const csp = parseCsp(contentSecurityPolicy({ supabaseUrl: null, turnstile: false }));
     expect(csp.get('default-src')).toEqual(["'self'"]);
-    expect(csp.get('script-src')).toEqual(["'self'"]);
-    expect(csp.get('connect-src')).toEqual(["'self'"]);
+    expect(csp.get('script-src')).toEqual(["'self'", WEB_ANALYTICS_SCRIPT_ORIGIN]);
+    expect(csp.get('connect-src')).toEqual(["'self'", WEB_ANALYTICS_BEACON_ORIGIN]);
     expect(csp.get('frame-src')).toEqual(["'none'"]);
     expect(csp.get('frame-ancestors')).toEqual(["'none'"]);
     expect(csp.get('object-src')).toEqual(["'none'"]);
@@ -47,8 +54,8 @@ describe('contentSecurityPolicy', () => {
 
   it('adds Supabase and Turnstile when the build uses them', () => {
     const csp = parseCsp(contentSecurityPolicy({ supabaseUrl: SUPABASE, turnstile: true }));
-    expect(csp.get('connect-src')).toEqual(["'self'", SUPABASE, 'wss://abcdefgh.supabase.co']);
-    expect(csp.get('script-src')).toEqual(["'self'", TURNSTILE_ORIGIN]);
+    expect(csp.get('connect-src')).toEqual(["'self'", SUPABASE, 'wss://abcdefgh.supabase.co', WEB_ANALYTICS_BEACON_ORIGIN]);
+    expect(csp.get('script-src')).toEqual(["'self'", TURNSTILE_ORIGIN, WEB_ANALYTICS_SCRIPT_ORIGIN]);
     expect(csp.get('frame-src')).toEqual([TURNSTILE_ORIGIN]);
   });
 

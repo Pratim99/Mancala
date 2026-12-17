@@ -1,13 +1,16 @@
 /**
- * The side panel: whose turn and which step, per-player supply / wells /
- * squares, the turn counter, buttons, mode selector, move log and the
- * collapsible "How to play" rules. It also provides two empty slots, filled
- * by the online coordinator: the online card and the leaderboard. Builds its DOM once and updates text and
- * classes on each render; user actions go out through PanelHandlers.
+ * The game's chrome: the top bar (wordmark, tagline and account button) and
+ * the side panel: whose turn and which step, a turn progress bar, per-player
+ * supply / wells / squares, buttons, mode selector, move log and the
+ * collapsible "How to play" rules. The panel also provides two empty slots,
+ * filled by the online coordinator: the online card and the leaderboard.
+ * Builds its DOM once and updates text and classes on each render; user
+ * actions go out through PanelHandlers.
  *
- * Styling is Tailwind utilities (palette in styles/main.css). Small Motion
- * animations mark changes: a captured well's pip pops, the status line
- * fades to its new text, and new log lines slide in.
+ * Styling is Tailwind utilities plus the shared components in
+ * styles/main.css (card, btn, seg, select). Small Motion animations mark
+ * changes: a captured well's segment pops, the status line fades to its new
+ * text, and new log lines slide in.
  */
 import {
   PLAYER_NAMES, squaresOwned, wellsOwned, type GameState, type Player,
@@ -16,7 +19,7 @@ import type { AiLevel } from '../ai/client';
 import { GAME_TAGLINE } from '../brand';
 import { animateEl } from './board/motion';
 import { createWordmark } from './Wordmark';
-import { clearChildren, htmlEl } from './dom';
+import { clearChildren, htmlEl, svgEl } from './dom';
 import { stepText, turnCounter } from './notation';
 import type { OnlineSeat } from './online/OnlineCoordinator';
 import { isComputer, type GameMode, type Settings } from './settings';
@@ -48,6 +51,9 @@ interface PlayerCard {
   tag: HTMLElement;
   supply: HTMLElement;
   wells: HTMLElement;
+  /** The "/ 5" after the wells count. */
+  wellsGoal: HTMLElement;
+  /** One segment per well needed to win; filled segments are owned wells. */
   wellPips: HTMLElement[];
   squares: HTMLElement;
   /** Wells owned at the last render (-1 before the first), to animate changes. */
@@ -75,13 +81,31 @@ const RULES_HTML = `
      (on touch: tap once to preview, again to commit). <kbd>Esc</kbd> deselects, <kbd>Ctrl</kbd>+<kbd>Z</kbd> undoes.</p>
 `;
 
-/** Renders and updates the side panel inside a container element. */
+/** Path data for the small line icons (24 x 24 grid, drawn as strokes). */
+const ICON_NEW = 'M12 5v14M5 12h14';
+const ICON_UNDO = 'M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11';
+const ICON_CHEVRON = 'm6 9 6 6 6-6';
+const ICON_USER = 'M20 21a8 8 0 0 0-16 0M12 13a4 4 0 1 0 0-8 4 4 0 0 0 0 8z';
+
+/** Builds a decorative 16 px stroke icon from SVG path data. */
+function icon(d: string): SVGSVGElement {
+  const svg = svgEl('svg', {
+    viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': 2,
+    'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true', class: 'size-4 flex-none',
+  });
+  svgEl('path', { d }, svg);
+  return svg;
+}
+
+/** Renders and updates the top bar and side panel. */
 export class Panel {
   private readonly statusDot: HTMLElement;
   private readonly statusText: HTMLElement;
   private readonly thinking: HTMLElement;
   private readonly turnMain: HTMLElement;
   private readonly turnSub: HTMLElement;
+  /** Fill of the turn progress bar (width = share of the turn limit played). */
+  private readonly turnBar: HTMLElement;
   private readonly cards: [PlayerCard, PlayerCard];
   private readonly undoBtn: HTMLButtonElement;
   private readonly localButtons: HTMLElement;
@@ -100,46 +124,48 @@ export class Panel {
   private lastLog: PanelModel['log'] | null = null;
 
   /**
-   * Builds the panel's DOM inside `root` and hooks up its controls.
-   * `onlineAvailable` adds the "Online" mode (only when this build has an online backend).
+   * Builds the top bar inside `header` and the panel inside `root`, and hooks
+   * up their controls. `onlineAvailable` adds the "Online" mode and the
+   * account button (only when this build has an online backend).
    */
-  constructor(root: HTMLElement, private readonly handlers: PanelHandlers, onlineAvailable = false) {
+  constructor(header: HTMLElement, root: HTMLElement, private readonly handlers: PanelHandlers, onlineAvailable = false) {
+    clearChildren(header);
     clearChildren(root);
-    this.accountBtn = onlineAvailable
-      ? htmlEl('button', { type: 'button', class: 'btn-ghost mx-auto mt-2 flex items-center gap-2 text-sm' })
-      : null;
+    this.accountBtn = onlineAvailable ? htmlEl('button', { type: 'button', class: 'btn-ghost' }) : null;
     this.accountBtn?.addEventListener('click', () => this.handlers.onAccount());
     this.setAccount(null);
-    root.append(
-      htmlEl('header', { class: 'flex flex-col pt-1 text-center' }, [
-        htmlEl('h1', { class: 'm-0' }, [createWordmark()]),
-        htmlEl('p', { class: 'mt-0.5 font-serif text-[0.95rem] italic tracking-wide text-ink-dim' }, [`❧ ${GAME_TAGLINE} ❧`]),
-        ...(this.accountBtn ? [this.accountBtn] : []),
+    header.append(
+      htmlEl('div', { class: 'flex min-w-0 items-center gap-4' }, [
+        htmlEl('h1', { class: 'm-0 flex' }, [createWordmark()]),
+        htmlEl('p', { class: 'hidden truncate border-l border-line pl-4 text-sm text-ink-faint sm:block' }, [GAME_TAGLINE]),
       ]),
+      ...(this.accountBtn ? [this.accountBtn] : []),
     );
 
-    this.statusDot = htmlEl('span', { class: 'inline-block size-[18px] flex-none rounded-full shadow-[0_2px_3px_rgb(0_0_0/0.55)]' });
-    this.statusText = htmlEl('span', { class: 'leading-snug' });
-    this.thinking = htmlEl('span', { class: 'mt-1.5 block animate-pulse text-sm italic text-gold-hi', hidden: '' }, ['Computer is thinking…']);
-    this.turnMain = htmlEl('div', { class: 'font-serif tracking-wide text-gold-hi [font-variant:small-caps]' });
-    this.turnSub = htmlEl('div', { class: 'text-right italic text-[#cdd6f5]' });
-    root.append(htmlEl('section', {
-      class: 'rounded-xl border border-dashed border-gold-hi/60 bg-gradient-to-b from-royal/70 to-royal-deep/90 px-4 py-3 shadow-card outline outline-1 outline-offset-[3px] outline-gold-hi/20',
-      'aria-live': 'polite',
-    }, [
-      htmlEl('div', { class: 'flex items-center gap-2.5 text-[1.05rem]' }, [this.statusDot, this.statusText]),
+    this.statusDot = htmlEl('span', { class: 'inline-block size-5 flex-none rounded-full shadow-[0_2px_4px_rgb(0_0_0/0.5)]' });
+    this.statusText = htmlEl('span', { class: 'font-medium leading-snug' });
+    this.thinking = htmlEl('span', { class: 'mt-2 flex items-center gap-2 text-sm text-ink-dim', hidden: '' }, [
+      htmlEl('span', { class: 'size-1.5 animate-ping rounded-full bg-gold motion-reduce:animate-none' }),
+      'Computer is thinking…',
+    ]);
+    this.turnMain = htmlEl('span', { class: 'font-medium text-ink-dim tabular-nums' });
+    this.turnSub = htmlEl('span', { class: 'truncate text-right text-ink-faint' });
+    this.turnBar = htmlEl('span', { class: 'block h-full rounded-full bg-gold transition-[width] duration-500 ease-out' });
+    root.append(htmlEl('section', { class: 'card', 'aria-live': 'polite' }, [
+      htmlEl('div', { class: 'flex items-center gap-3 text-[1.02rem]' }, [this.statusDot, this.statusText]),
       this.thinking,
-      htmlEl('div', { class: 'mt-2.5 flex items-baseline justify-between gap-2 border-t border-gold-hi/25 pt-2 text-sm' }, [this.turnMain, this.turnSub]),
+      htmlEl('div', { class: 'mt-4 flex items-baseline justify-between gap-3 text-xs' }, [this.turnMain, this.turnSub]),
+      htmlEl('div', { class: 'mt-2 h-1 overflow-hidden rounded-full bg-white/8', 'aria-hidden': 'true' }, [this.turnBar]),
     ]));
 
     this.cards = [this.buildPlayerCard(0), this.buildPlayerCard(1)];
-    root.append(htmlEl('section', { class: 'grid grid-cols-2 gap-2.5' }, [this.cards[0].root, this.cards[1].root]));
+    root.append(htmlEl('section', { class: 'grid grid-cols-2 gap-3' }, [this.cards[0].root, this.cards[1].root]));
 
-    const newBtn = htmlEl('button', { type: 'button', class: 'btn btn-gold flex-1' }, ['New game']);
+    const newBtn = htmlEl('button', { type: 'button', class: 'btn btn-gold flex-1' }, [icon(ICON_NEW), 'New game']);
     newBtn.addEventListener('click', () => this.handlers.onNewGame());
-    this.undoBtn = htmlEl('button', { type: 'button', class: 'btn flex-1', title: 'Undo (Ctrl+Z)' }, ['Undo']);
+    this.undoBtn = htmlEl('button', { type: 'button', class: 'btn flex-1', title: 'Undo (Ctrl+Z)' }, [icon(ICON_UNDO), 'Undo']);
     this.undoBtn.addEventListener('click', () => this.handlers.onUndo());
-    this.localButtons = htmlEl('div', { class: 'flex gap-2.5' }, [newBtn, this.undoBtn]);
+    this.localButtons = htmlEl('div', { class: 'flex gap-3' }, [newBtn, this.undoBtn]);
     root.append(this.localButtons);
 
     this.modeButtons = {
@@ -151,17 +177,12 @@ export class Panel {
     this.levelSelect = this.buildSelect('level', [['easy', 'Easy'], ['medium', 'Medium'], ['hard', 'Hard']]);
     this.sideSelect.addEventListener('change', () => this.emitSettings({ humanSide: Number(this.sideSelect.value) as Player }));
     this.levelSelect.addEventListener('change', () => this.emitSettings({ level: this.levelSelect.value as AiLevel }));
-    const label = 'flex flex-col gap-1 text-xs uppercase tracking-wider text-ink-faint';
-    this.aiOptions = htmlEl('div', { class: 'mt-3 grid grid-cols-2 gap-2.5' }, [
-      htmlEl('label', { class: label }, ['You play', this.sideSelect]),
-      htmlEl('label', { class: label }, ['Level', this.levelSelect]),
+    this.aiOptions = htmlEl('div', { class: 'mt-4 grid grid-cols-[1.4fr_1fr] gap-3' }, [
+      htmlEl('label', { class: 'field-label' }, ['You play', this.sideSelect]),
+      htmlEl('label', { class: 'field-label' }, ['Level', this.levelSelect]),
     ]);
     root.append(htmlEl('section', { class: 'card' }, [
-      htmlEl('div', {
-        class: 'flex overflow-hidden rounded-lg border border-gold/45',
-        role: 'group',
-        'aria-label': 'Game mode',
-      }, Object.values(this.modeButtons)),
+      htmlEl('div', { class: 'seg flex w-full', role: 'group', 'aria-label': 'Game mode' }, Object.values(this.modeButtons)),
       this.aiOptions,
     ]));
 
@@ -169,67 +190,65 @@ export class Panel {
     this.leaderboardHost = htmlEl('section', { class: 'card', 'aria-label': 'Leaderboard', hidden: '' });
     root.append(this.onlineHost);
 
-    this.logList = htmlEl('ol', { class: 'm-0 list-none p-0 text-[0.84rem] leading-relaxed tabular-nums' });
+    this.logList = htmlEl('ol', { class: 'm-0 list-none space-y-0.5 p-0 text-[0.84rem] leading-relaxed tabular-nums' });
     root.append(htmlEl('section', { class: 'card' }, [
-      htmlEl('h2', { class: 'mb-1.5 font-serif text-base tracking-[0.08em] text-gold [font-variant:small-caps]' }, ['Move log']),
-      htmlEl('div', { class: 'max-h-44 overflow-y-auto [scrollbar-color:rgb(226_182_90/0.4)_transparent] [scrollbar-width:thin]' }, [this.logList]),
+      htmlEl('h2', { class: 'card-title' }, ['Move log']),
+      htmlEl('div', { class: 'scroll-thin max-h-44 overflow-y-auto' }, [this.logList]),
     ]));
 
     const rules = htmlEl('div', {
-      class: 'mt-2 space-y-2 text-[0.86rem] leading-relaxed text-ink-dim [&_kbd]:rounded [&_kbd]:border [&_kbd]:border-gold/45 [&_kbd]:px-1 [&_kbd]:text-[0.8em] [&_strong]:font-semibold [&_strong]:text-ink',
+      class: 'mt-3 space-y-2.5 text-[0.86rem] leading-relaxed text-ink-dim [&_kbd]:rounded-md [&_kbd]:border [&_kbd]:border-line '
+        + '[&_kbd]:bg-raised [&_kbd]:px-1.5 [&_kbd]:py-px [&_kbd]:font-sans [&_kbd]:text-[0.78em] [&_strong]:font-semibold [&_strong]:text-ink',
     });
     rules.innerHTML = RULES_HTML;
+    const chevron = icon(ICON_CHEVRON);
+    chevron.classList.add('ml-auto', 'transition-transform', 'duration-200', 'group-open:rotate-180');
     const summary = htmlEl('summary', {
-      class: 'flex cursor-pointer list-none items-center gap-1.5 font-serif text-base tracking-[0.08em] text-gold [font-variant:small-caps] [&::-webkit-details-marker]:hidden '
-        + 'before:inline-block before:transition-transform before:content-["▸"] group-open:before:rotate-90 focus-visible:outline-2 focus-visible:outline-gold-hi',
-    }, ['How to play']);
+      class: 'flex cursor-pointer list-none items-center text-[0.8rem] font-semibold tracking-wide text-ink-dim hover:text-ink '
+        + '[&::-webkit-details-marker]:hidden',
+    }, ['How to play', chevron]);
     root.append(htmlEl('details', { class: 'card group' }, [summary, rules]));
     root.append(this.leaderboardHost);
   }
 
-  /** Creates the score card for one player. */
+  /** Creates the score card for one player: name and seat tag, three stats, and a wells-to-win bar. */
   private buildPlayerCard(p: Player): PlayerCard {
-    const tag = htmlEl('span', { class: 'ml-auto text-[0.68rem] uppercase tracking-widest text-gold' });
-    const supply = htmlEl('span', { class: 'tabular-nums text-ink' });
-    const wells = htmlEl('span', { class: 'tabular-nums text-ink' });
-    const squares = htmlEl('span', { class: 'tabular-nums text-ink' });
-    const wellPips = Array.from({ length: 5 }, () => htmlEl('span', { class: 'size-[7px] rounded-full border border-gold/60' }));
-    const dt = 'text-ink-faint';
-    const dd = 'm-0 flex items-center justify-end gap-1.5 whitespace-nowrap';
-    const root = htmlEl('div', { class: 'card px-3 py-2.5 transition-shadow duration-300' }, [
-      htmlEl('div', { class: 'flex items-center gap-2 font-serif text-[1.05rem] tracking-wide' }, [
-        htmlEl('span', { class: `inline-block size-4 flex-none rounded-full bead-${p} shadow-[0_2px_3px_rgb(0_0_0/0.55)]` }), PLAYER_NAMES[p], tag,
-      ]),
-      htmlEl('dl', { class: 'mt-2 grid grid-cols-[auto_1fr] gap-x-2.5 gap-y-0.5 text-sm' }, [
-        htmlEl('dt', { class: dt }, ['Supply']), htmlEl('dd', { class: dd }, [supply]),
-        htmlEl('dt', { class: dt }, ['Wells']), htmlEl('dd', { class: dd }, [wells, htmlEl('span', { class: 'inline-flex gap-[3px]' }, wellPips)]),
-        htmlEl('dt', { class: dt }, ['Squares']), htmlEl('dd', { class: dd }, [squares]),
-      ]),
+    const tag = htmlEl('span', { class: 'ml-auto truncate rounded-full bg-white/6 px-2 py-0.5 text-[0.68rem] font-medium text-ink-dim empty:hidden' });
+    const supply = htmlEl('span');
+    const wells = htmlEl('span');
+    const wellsGoal = htmlEl('span', { class: 'text-sm font-normal text-ink-faint' });
+    const squares = htmlEl('span');
+    const wellPips = Array.from({ length: 5 }, () => htmlEl('span', { class: 'pip h-1 flex-1 rounded-full' }));
+    /** One stat: a small label over a large number. */
+    const stat = (label: string, ...value: HTMLElement[]) => htmlEl('div', { class: 'flex flex-col gap-0.5' }, [
+      htmlEl('dt', { class: 'text-[0.7rem] text-ink-faint' }, [label]),
+      htmlEl('dd', { class: 'm-0 text-lg font-semibold tabular-nums text-ink' }, value),
     ]);
-    return { root, tag, supply, wells, wellPips, squares, owned: -1 };
+    const root = htmlEl('div', { class: 'card px-3.5 py-3 transition-[box-shadow,border-color] duration-300' }, [
+      htmlEl('div', { class: 'flex min-w-0 items-center gap-2 text-[0.95rem] font-semibold' }, [
+        htmlEl('span', { class: `inline-block size-4 flex-none rounded-full bead-${p}` }), PLAYER_NAMES[p], tag,
+      ]),
+      htmlEl('dl', { class: 'mt-3 grid grid-cols-3 gap-1' }, [
+        stat('Supply', supply), stat('Wells', wells, wellsGoal), stat('Squares', squares),
+      ]),
+      htmlEl('div', { class: 'mt-2.5 flex gap-1', title: 'Wells held toward the win' }, wellPips),
+    ]);
+    return { root, tag, supply, wells, wellsGoal, wellPips, squares, owned: -1 };
   }
 
-  /** Creates one button of the hot-seat / vs-computer segmented control. */
+  /** Creates one button of the game-mode segmented control. */
   private buildModeButton(mode: GameMode, label: string): HTMLButtonElement {
-    const btn = htmlEl('button', {
-      type: 'button',
-      class: 'flex-1 px-2 py-1.5 text-[0.92rem] text-ink-dim transition-colors duration-150 not-first:border-l not-first:border-gold/35 hover:text-ink '
-        + 'aria-pressed:bg-gradient-to-b aria-pressed:from-[#2a4fbf] aria-pressed:to-royal aria-pressed:text-white focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-gold-hi',
-    }, [label]);
+    const btn = htmlEl('button', { type: 'button' }, [label]);
     btn.addEventListener('click', () => this.emitSettings({ mode }));
     return btn;
   }
 
   /** Creates a <select> with the given [value, label] options. */
   private buildSelect(name: string, options: [string, string][]): HTMLSelectElement {
-    const sel = htmlEl('select', {
-      name,
-      class: 'rounded-md border border-gold/40 bg-walnut-900 px-1.5 py-1 text-sm normal-case tracking-normal text-ink focus-visible:outline-2 focus-visible:outline-gold-hi',
-    });
+    const sel = htmlEl('select', { name, class: 'select' });
     for (const [value, label] of options) sel.append(htmlEl('option', { value }, [label]));
     return sel;
   }
-
   /** Merges `patch` into the current settings and reports the result. */
   private emitSettings(patch: Partial<Settings>): void {
     if (!this.settings) return;
@@ -258,15 +277,18 @@ export class Panel {
     const counter = turnCounter(state);
     this.turnMain.textContent = counter.main;
     this.turnSub.textContent = counter.sub;
+    this.turnBar.style.width = `${Math.min(100, (100 * state.turnsPlayed) / state.turnLimit)}%`;
 
     for (const p of [0, 1] as const) {
       const card = this.cards[p];
       const owned = wellsOwned(state, p);
-      card.root.classList.toggle('shadow-glow', !over && state.toMove === p);
-      card.root.classList.toggle('border-gold-hi/70', !over && state.toMove === p);
+      const active = !over && state.toMove === p;
+      card.root.classList.toggle('shadow-glow', active);
+      card.root.classList.toggle('border-gold/60', active);
       card.tag.textContent = this.seatTag(settings, online, p);
       card.supply.textContent = String(state.supply[p]);
-      card.wells.textContent = `${owned} / ${state.wellsToWin}`;
+      card.wells.textContent = String(owned);
+      card.wellsGoal.textContent = ` / ${state.wellsToWin}`;
       card.wellPips.forEach((pip, i) => pip.classList.toggle('pip-on', i < owned));
       if (card.owned >= 0 && owned > card.owned) this.pop(card.wellPips.slice(card.owned, owned));
       card.owned = owned;
@@ -294,15 +316,16 @@ export class Panel {
     this.lastLog = log;
     clearChildren(this.logList);
     if (log.length === 0) {
-      this.logList.append(htmlEl('li', { class: 'italic text-ink-faint' }, ['No moves yet.']));
+      this.logList.append(htmlEl('li', { class: 'text-ink-faint' }, ['No moves yet.']));
     }
     const lines = log.flat();
     lines.forEach((line, i) => {
       const dark = / Dark: /.test(line);
       const last = i === lines.length - 1;
-      const dot = dark ? 'before:bg-[#08080a] before:ring-1 before:ring-white/25' : 'before:bg-[#f1e8d4]';
+      const dot = dark ? 'before:bg-[#08080a] before:ring-1 before:ring-white/30' : 'before:bg-[#f1e8d4]';
       this.logList.append(htmlEl('li', {
-        class: `relative pl-3.5 before:absolute before:left-0.5 before:top-[0.6em] before:size-[7px] before:rounded-full ${dot} ${last ? 'text-ink' : 'text-ink-dim'}`,
+        class: `relative rounded-md py-0.5 pr-1 pl-5 before:absolute before:left-1.5 before:top-[0.72em] before:size-[7px] before:rounded-full ${dot} `
+          + (last ? 'bg-white/5 text-ink' : 'text-ink-dim'),
       }, [line]));
     });
     const scroller = this.logList.parentElement;
@@ -321,13 +344,15 @@ export class Panel {
     const btn = this.accountBtn;
     if (!btn) return;
     clearChildren(btn);
-    btn.append(htmlEl('span', { class: 'text-gold', 'aria-hidden': 'true' }, ['◉']));
+    btn.append(icon(ICON_USER));
     if (name === null) {
       btn.append('Sign in to play online');
       btn.title = 'Create an account or sign in to play people online and join the leaderboard';
     } else {
       btn.append(htmlEl('span', { class: 'text-ink' }, [name]));
-      if (rating !== undefined) btn.append(htmlEl('span', { class: 'tabular-nums text-ink-faint' }, [String(rating)]));
+      if (rating !== undefined) {
+        btn.append(htmlEl('span', { class: 'rounded-full bg-gold/15 px-1.5 text-xs font-medium tabular-nums text-gold' }, [String(rating)]));
+      }
       btn.title = 'Your online lobby, games and leaderboard';
     }
   }
@@ -347,10 +372,10 @@ export class Panel {
     void animateEl(this.statusText, { opacity: [0.2, 1] }, { duration: 0.3 });
   }
 
-  /** Gives newly filled well pips a quick spring "pop". */
+  /** Gives newly filled well segments a quick spring "pop". */
   private pop(pips: HTMLElement[]): void {
     for (const pip of pips) {
-      void animateEl(pip, { transform: ['scale(0.3)', 'scale(1.6)', 'scale(1)'] }, { duration: 0.45, ease: 'easeOut' });
+      void animateEl(pip, { transform: ['scaleY(0.3)', 'scaleY(2.2)', 'scaleY(1)'] }, { duration: 0.45, ease: 'easeOut' });
     }
   }
 }
