@@ -150,18 +150,33 @@ describe('ranked matches', () => {
 describe('match planning', () => {
   it('scores a drawn game half a point each', () => {
     const plan = planMatchUpdate(matchRow(), { match_game: 1 }, { winner: null, reason: 'draw' });
-    expect(plan).toMatchObject({ points: [1, 1], games_played: 1, result: null });
+    expect(plan).toMatchObject({ points: [1, 1], games_played: 1, result: null, score: null });
     expect(plan.next).toMatchObject({ dark: 'bob', light: 'alice' });
   });
 
   it('ends a match drawn 2½–2½ after five games', () => {
     const plan = planMatchUpdate(matchRow({ points: [4, 4], games_played: 4 }), { match_game: 5 }, { winner: null, reason: 'draw' });
-    expect(plan).toEqual({ points: [5, 5], games_played: 5, result: { winner: null }, next: null });
+    expect(plan).toEqual({ points: [5, 5], games_played: 5, result: { winner: null }, score: 0.5, next: null });
   });
 
   it('ends a match on the current score when a player\'s account is gone', () => {
     const plan = planMatchUpdate(matchRow({ player_b: null }), { match_game: 1 }, { winner: 0, reason: 'resign' });
-    expect(plan).toMatchObject({ points: [2, 0], result: { winner: 'a' }, next: null });
+    expect(plan).toMatchObject({ points: [2, 0], result: { winner: 'a' }, score: 1, next: null });
+  });
+
+  it('scores a decided match by its margin: 3–0 is 1, 3–2 is 0.6', () => {
+    // A (Dark in odd games) wins game 3 for 3–0.
+    expect(planMatchUpdate(matchRow({ points: [4, 0], games_played: 2 }), { match_game: 3 }, { winner: 0, reason: 'wells' }).score).toBe(1);
+    // B, Light in odd games, wins game 5 for 2–3.
+    const close = planMatchUpdate(matchRow({ points: [4, 4], games_played: 4 }), { match_game: 5 }, { winner: 1, reason: 'wells' });
+    expect(close).toMatchObject({ points: [4, 6], result: { winner: 'b' } });
+    expect(close.score).toBeCloseTo(0.4);
+  });
+
+  it('gives the full score to the winner of a conceded match, whatever the points', () => {
+    // A leads 2–0 but concedes the whole match while playing Dark in game 3.
+    const plan = planMatchUpdate(matchRow({ points: [4, 0], games_played: 2 }), { match_game: 3 }, { winner: 1, reason: 'resign' }, 'a');
+    expect(plan).toMatchObject({ points: [4, 2], result: { winner: 'b' }, score: 0, next: null });
   });
 });
 

@@ -340,7 +340,7 @@ export class Panel {
    * Updates the header's account button: the signed-in username (and rating,
    * when known), or an invitation to sign in when `name` is null.
    */
-  setAccount(name: string | null, rating?: number): void {
+  setAccount(name: string | null, rating?: string): void {
     const btn = this.accountBtn;
     if (!btn) return;
     clearChildren(btn);
@@ -351,7 +351,7 @@ export class Panel {
     } else {
       btn.append(htmlEl('span', { class: 'text-ink' }, [name]));
       if (rating !== undefined) {
-        btn.append(htmlEl('span', { class: 'rounded-full bg-gold/15 px-1.5 text-xs font-medium tabular-nums text-gold' }, [String(rating)]));
+        btn.append(htmlEl('span', { class: 'rounded-full bg-gold/15 px-1.5 text-xs font-medium tabular-nums text-gold' }, [rating]));
       }
       btn.title = 'Your online lobby, games and leaderboard';
     }

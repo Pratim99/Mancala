@@ -30,6 +30,7 @@ import { OnlineError, createSupabaseBackend, type AuthProviders, type AuthUser, 
 import type { OnlineConfig } from '../../online/config';
 import { roleOf, type GameMode, type OnlineMatch } from '../../online/match';
 import { isNewer, normalizeCode, sideOf, type GameRequest, type OnlineGame, type Profile } from '../../online/protocol';
+import { formatRating } from '../../online/rating';
 import { Captcha, loadTurnstile } from '../../online/turnstile';
 import { readSaved, writeSaved } from '../storage';
 import { OnlineView, describeEnd, type MatchModel, type OnlineActions } from './OnlineView';
@@ -55,8 +56,8 @@ export interface OnlineBoard {
   clearOnlineGame(): void;
   /** Shows the end-of-game banner. */
   showResult(title: string, detail: string): void;
-  /** Shows who is signed in (null when nobody is), with their rating once known. */
-  showAccount(name: string | null, rating?: number): void;
+  /** Shows who is signed in (null when nobody is), with their rating once known (formatted, e.g. "1216?"). */
+  showAccount(name: string | null, rating?: string): void;
 }
 
 /** Saved-preference name remembering the game on screen, so a reload returns to it (see ../storage). */
@@ -474,7 +475,7 @@ export class OnlineCoordinator implements OnlineActions {
     if (!me) return;
     await this.loadProfiles([me.id], true);
     const mine = this.profiles.get(me.id);
-    if (mine && this.backend?.user()?.id === me.id) this.board.showAccount(mine.username, mine.rating);
+    if (mine && this.backend?.user()?.id === me.id) this.board.showAccount(mine.username, formatRating(mine.rating, mine.games_played));
   }
 
   /** The local player's side in the current game, or null. */

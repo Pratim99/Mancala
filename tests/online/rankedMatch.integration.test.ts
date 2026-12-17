@@ -11,6 +11,7 @@ import { describe, expect, it } from 'vitest';
 import { legalMoves } from '../../src/core';
 import { OnlineError, createSupabaseBackend, type OnlineBackend } from '../../src/online/backend';
 import { replay, type OnlineGame } from '../../src/online/protocol';
+import { RATING_FLOOR, matchScore, ratingChange } from '../../src/online/rating';
 import { CLOCK_GRACE_SECONDS, TIME_CONTROLS } from '../../src/online/turnClock';
 
 const url = import.meta.env.SUPABASE_TEST_URL as string | undefined;
@@ -89,17 +90,18 @@ describe.skipIf(!url || !anonKey || !serviceKey)('ranked matches on Supabase', (
     // Only the players' own moves are accepted in game 2, by colour: Bob is Dark now.
     await expectCode(alice.send({ action: 'move', gameId: game2.id, seq: 0, move: legalMoves(replay([]))[0] }), 'forbidden');
 
-    // Games 2 and 3: Bob loses both. 3–0 ends the match; it is rated once, by 16.
+    // Games 2 and 3: Bob loses both. 3–0 ends the match; it is rated once:
+    // both ratings are provisional (K 40) and a sweep scores 1, so ±20.
     const game3 = (await lose(bob, game2))!;
     expect(game3).toMatchObject({ match_game: 3, dark: aliceId, light: bobId });
     expect(await lose(bob, game3)).toBeNull();
     expect(await bob.getMatch(matchId)).toMatchObject({
-      status: 'finished', games_played: 3, points: [6, 0], result: { winner: 'a' }, rating_delta: [16, -16], current_game: game3.id,
+      status: 'finished', games_played: 3, points: [6, 0], result: { winner: 'a' }, rating_delta: [20, -20], current_game: game3.id,
     });
     [pa] = await alice.profiles([aliceId]);
     const [pb] = await bob.profiles([bobId]);
-    expect(pa).toMatchObject({ rating: 1216, games_played: 1, wins: 1 });
-    expect(pb).toMatchObject({ rating: 1184, games_played: 1, losses: 1 });
+    expect(pa).toMatchObject({ rating: 1220, games_played: 1, wins: 1 });
+    expect(pb).toMatchObject({ rating: 1180, games_played: 1, losses: 1 });
     expect(await alice.myOpenGames(10)).toEqual([]);
   }, 60_000);
 
@@ -122,7 +124,7 @@ describe.skipIf(!url || !anonKey || !serviceKey)('ranked matches on Supabase', (
     expect(Date.parse(game2.turn_started_at)).toBeGreaterThan(Date.now() - 60_000);
     const conceded = await carol.send({ action: 'resign', gameId: game2.id, match: true });
     expect(conceded).toMatchObject({ status: 'finished', next_game: null });
-    expect(await dave.getMatch(game1.match_id!)).toMatchObject({ status: 'finished', points: [0, 4], result: { winner: 'b' }, rating_delta: [-16, 16] });
+    expect(await dave.getMatch(game1.match_id!)).toMatchObject({ status: 'finished', points: [0, 4], result: { winner: 'b' }, rating_delta: [-20, 20] });
   }, 60_000);
 
   it('keeps matches read-only for browsers', async () => {
@@ -135,9 +137,59 @@ describe.skipIf(!url || !anonKey || !serviceKey)('ranked matches on Supabase', (
     expect(await erin.getMatch(game.match_id!)).toMatchObject({ status: 'active', points: [0, 0] });
     const ownRpc = await raw.rpc('start_game', { p_game: game.id, p_seat: 'dark', p_user: frank.user()!.id });
     expect(ownRpc.error).not.toBeNull();
-    const rate = await raw.rpc('rate_pair', { p_x: erin.user()!.id, p_y: frank.user()!.id, p_score: 1 });
+    const rate = await raw.rpc('rate_match', { p_match: game.match_id!, p_score: 1 });
     expect(rate.error).not.toBeNull();
+    await raw.from('rating_history').insert({ player: erin.user()!.id, match_id: game.match_id!, rating_before: 1200, rating_after: 2000 });
+    expect((await raw.from('rating_history').select('id').eq('player', erin.user()!.id)).data).toEqual([]);
     const [e] = await erin.profiles([erin.user()!.id]);
     expect(e.rating).toBe(1200);
   }, 30_000);
+
+  it('rates by margin with each player\'s own K-factor, records history, and keeps the floor', async () => {
+    const admin = createClient(url!, serviceKey!, { auth: { persistSession: false } });
+    const gina = await newPlayer('gina');
+    const hugo = await newPlayer('hugo');
+    const ginaId = gina.user()!.id;
+    const hugoId = hugo.user()!.id;
+    // Gina is an established 1350 (K 20); Hugo a provisional 1200 (K 40).
+    expect((await admin.from('profiles').update({ rating: 1350, games_played: 12 }).eq('id', ginaId)).error).toBeNull();
+    expect((await admin.from('profiles').update({ rating: 1200, games_played: 3 }).eq('id', hugoId)).error).toBeNull();
+
+    // Games alternate winners from Gina for a 3–2: whoever does not win resigns.
+    let game: OnlineGame | null = await startMatch(gina, hugo);
+    const matchId = game.match_id!;
+    for (const loser of [hugo, gina, hugo, gina, hugo]) game = await lose(loser, game!);
+    expect(game).toBeNull();
+
+    const score = matchScore([6, 4], { winner: 'a' }, false);
+    const expected = [ratingChange(1350, 12, 1200, score), ratingChange(1200, 3, 1350, 1 - score)];
+    const match = (await gina.getMatch(matchId))!;
+    expect(match).toMatchObject({ status: 'finished', points: [6, 4], result: { winner: 'a' }, rating_delta: expected });
+    // The favourite only edged it, so Gina loses rating and Hugo gains more than she loses.
+    expect(expected[0]).toBeLessThan(0);
+    expect(expected[1]).toBeGreaterThan(-expected[0]);
+
+    const [g] = await gina.profiles([ginaId]);
+    const [h] = await gina.profiles([hugoId]);
+    expect(g).toMatchObject({ rating: 1350 + expected[0], games_played: 13, wins: 1 });
+    expect(h).toMatchObject({ rating: 1200 + expected[1], games_played: 4, losses: 1 });
+
+    // Anyone can read the history; one row per player for the match.
+    const raw = createClient(url!, anonKey!);
+    const { data: history } = await raw.from('rating_history').select('player, opponent, rating_before, rating_after').eq('match_id', matchId);
+    expect(history).toHaveLength(2);
+    expect(history).toEqual(expect.arrayContaining([
+      { player: ginaId, opponent: hugoId, rating_before: 1350, rating_after: 1350 + expected[0] },
+      { player: hugoId, opponent: ginaId, rating_before: 1200, rating_after: 1200 + expected[1] },
+    ]));
+
+    // A player near the floor who is swept stops at it.
+    const ivy = await newPlayer('ivy');
+    const jon = await newPlayer('jon');
+    expect((await admin.from('profiles').update({ rating: RATING_FLOOR + 5 }).in('id', [ivy.user()!.id, jon.user()!.id])).error).toBeNull();
+    game = await startMatch(ivy, jon);
+    for (let i = 0; i < 3; i++) game = await lose(jon, game!);
+    const [j] = await jon.profiles([jon.user()!.id]);
+    expect(j.rating).toBe(RATING_FLOOR);
+  }, 90_000);
 });
