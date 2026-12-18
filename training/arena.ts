@@ -46,6 +46,13 @@ interface GameResult {
   score: number;
   turns: number;
   reason: string;
+  /** Match games only: summed completed search depth and think time per side, and turn counts. */
+  depthA?: number;
+  depthB?: number;
+  msA?: number;
+  msB?: number;
+  movesA?: number;
+  movesB?: number;
 }
 
 /** Builds the paired game list: game 2k and 2k+1 share an opening, colours swapped. */
@@ -87,6 +94,7 @@ function playMatchGame(job: Extract<Job, { kind: 'match' }>, t: GameTask): GameR
   }
   for (const code of opening) s = applyCode(s, code);
   const seeds = makeRng(t.openingSeed ^ 0x2545f491);
+  const st = { depthA: 0, depthB: 0, msA: 0, msB: 0, movesA: 0, movesB: 0 };
   while (!s.result) {
     const aToMove = (s.toMove === 0) === t.aIsDark;
     const plan = planTurn(s, aToMove ? job.levelA : job.levelB, {
@@ -94,13 +102,22 @@ function playMatchGame(job: Extract<Job, { kind: 'match' }>, t: GameTask): GameR
       timeMs: job.timeMs,
       learned: aToMove ? job.learnedA : job.learnedB,
     });
+    if (aToMove) {
+      st.depthA += plan.depth;
+      st.msA += plan.ms;
+      st.movesA++;
+    } else {
+      st.depthB += plan.depth;
+      st.msB += plan.ms;
+      st.movesB++;
+    }
     if (plan.place) s = applyMove(s, plan.place);
     s = applyMove(s, plan.sow);
   }
   const aSide = t.aIsDark ? 0 : 1;
   const r = s.result;
   const score = r.winner === null ? 0.5 : r.winner === aSide ? 1 : 0;
-  return { index: t.index, score, turns: s.turnsPlayed, reason: r.reason };
+  return { index: t.index, score, turns: s.turnsPlayed, reason: r.reason, ...st };
 }
 
 /** Applies a FastBoard turn code to a core state with the core rules engine. */
@@ -196,6 +213,11 @@ async function match(games: number, timeMs: number, levelA: AiLevel, levelB: AiL
   const s = summarise(rs);
   const reasons: Record<string, number> = {};
   for (const r of rs) reasons[r.reason] = (reasons[r.reason] ?? 0) + 1;
+  const sum = (k: keyof GameResult): number => rs.reduce((a, r) => a + Number(r[k] ?? 0), 0);
+  const aDark = rs.filter((r) => r.index % 2 === 0);
+  console.log(`A as Dark ${summarise(aDark).pct.toFixed(1)}%, A as Light ${summarise(rs.filter((r) => r.index % 2 === 1)).pct.toFixed(1)}%`);
+  console.log(`avg completed depth: A ${(sum('depthA') / sum('movesA')).toFixed(2)}, B ${(sum('depthB') / sum('movesB')).toFixed(2)};`
+    + ` avg ms per turn: A ${(sum('msA') / sum('movesA')).toFixed(0)}, B ${(sum('msB') / sum('movesB')).toFixed(0)}`);
   console.log(`A scored ${s.pct.toFixed(1)}% ±${margin95(s.pct, games).toFixed(1)}: W ${s.wins} L ${s.losses} D ${s.draws}; endings ${JSON.stringify(reasons)}; avg ${s.avgTurns.toFixed(1)} turns`);
 }
 

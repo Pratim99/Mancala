@@ -70,3 +70,23 @@ npm run training:build && node training/dist/arena.mjs match 200 300   # learned
   guards against drift, but it has to be re-run by hand (it is not part of `npm test`).
 - The model is linear, which keeps the browser search fast but caps how much it can learn.
   A small neural network is the natural next step if more strength is needed.
+
+## Results (December 2026)
+
+Final weights: recipe 1 for 100k games, then recipe 2 for 100k games. All games below
+are real, complete games between the in-browser search (`planTurn`) using each
+evaluation, in colour-swapped pairs with shared random openings.
+
+| Match (learned Hard vs today's Hard) | Time per turn | Games | Result | Score |
+|---|---|---|---|---|
+| Final weights, run 1 | 1.5 s (the site's setting) | 100 | 86 W, 14 L | 86% ±7 |
+| Final weights, run 2 | 1.5 s | 60 | 54 W, 6 L | 90% ±8 |
+| Final weights | 0.2 s | 80 | 53 W, 27 L | 66% ±10 |
+| Control: today's Hard vs itself | 1.5 s | 40 | 23 W, 16 L, 1 D | 59% ±15 (noise) |
+| Control: today's Hard vs itself | 0.2 s | 80 | 35 W, 42 L, 3 D | 46% ±11 (noise) |
+
+The learned evaluation is slower to compute, so it searches a little shallower
+(4.9 vs 5.5 turns on average at 1.5 s) and uses ~850 ms per turn vs ~690 ms,
+both well inside the 1.5 s budget. It wins anyway.
+
+![Results](results.png)

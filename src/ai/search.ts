@@ -21,6 +21,10 @@
  *     (own turn + full-width opponent reply) with a root beam of 16;
  *     hard = iterative deepening 2, 3, 4, ... with narrowing beams and a time
  *     budget (1.5 s by default); the deepest completed iteration is used.
+ *     Hard scores positions with the self-play-trained evaluation
+ *     (features.ts, training/README.md); easy and medium use the hand-tuned
+ *     one (evaluate.ts). In 100 games at 1.5 s per turn the learned Hard
+ *     beat the hand-tuned Hard 86-14.
  *
  * Killer turns (all levels that search deeper than 1): per ply the search
  * remembers the last two turns that caused a beta cutoff. A refutation
@@ -93,7 +97,7 @@ export interface LevelConfig {
 export const LEVELS: Record<AiLevel, LevelConfig> = {
   easy: { maxDepth: 1, beams: [0], timeMs: 1500, noise: 1500, blunderRate: 0.15, threats: false, tt: false, learned: false },
   medium: { maxDepth: 2, beams: [16], timeMs: 1500, noise: 0, blunderRate: 0, threats: true, tt: false, learned: false },
-  hard: { maxDepth: 6, beams: [14, 8, 6, 5], timeMs: 1500, noise: 0, blunderRate: 0, threats: true, tt: true, learned: false },
+  hard: { maxDepth: 6, beams: [14, 8, 6, 5], timeMs: 1500, noise: 0, blunderRate: 0, threats: true, tt: true, learned: true },
 };
 
 /** Optional knobs for a search call. */
