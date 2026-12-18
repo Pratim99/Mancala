@@ -1,12 +1,13 @@
 /**
  * The Leaderboards tab's rules in src/online/leaderboards.ts: shared ranks on
  * ties, this week's climbers from rating_history rows, win rates and how
- * many matches a player needs to be listed. Also the tab chosen from the
+ * many matches a player needs to be listed, when a streak shows a flame. Also the tab chosen from the
  * page address (src/ui/TabBar.ts).
  */
 import { describe, expect, it } from 'vitest';
 import {
-  CLIMB_WINDOW_DAYS, climbWindowStart, climbers, matchesUntilListed, recordText, sharedRanks, winRate, type RatingChange,
+  CLIMB_WINDOW_DAYS, HOT_STREAK, climbWindowStart, climbers, isHotStreak, matchesUntilListed, recordText, sharedRanks, winRate,
+  type RatingChange,
 } from '../../src/online/leaderboards';
 import { LEADERBOARD_MIN_MATCHES } from '../../src/online/rating';
 import { tabFromHash } from '../../src/ui/TabBar';
@@ -69,5 +70,12 @@ describe('page tabs', () => {
     expect(tabFromHash('#leaderboards')).toBe('leaderboards');
     expect(tabFromHash('')).toBe('play');
     expect(tabFromHash('#access_token=abc')).toBe('play');
+  });
+});
+
+describe('win streaks', () => {
+  it('shows the flame from HOT_STREAK wins in a row', () => {
+    expect(isHotStreak(HOT_STREAK - 1)).toBe(false);
+    expect(isHotStreak(HOT_STREAK)).toBe(true);
   });
 });

@@ -1,7 +1,7 @@
 /**
  * Runs the Leaderboards tab: loads the shared online backend on first open,
- * reads the open board and the signed-in player's standing, and hands them
- * to LeaderboardsView.
+ * reads the open board, every listed player's win streak, and the signed-in
+ * player's standing, and hands them to LeaderboardsView.
  *
  * Boards are read fresh when the tab opens or a board is picked, unless the
  * same board was read less than REFRESH_MS ago. Results that arrive after the
@@ -14,7 +14,7 @@
  */
 import { loadBackend, type OnlineBackend } from '../../online/backend';
 import type { OnlineConfig } from '../../online/config';
-import { boardScore, climbers, climbWindowStart, sharedRanks, type BoardKind } from '../../online/leaderboards';
+import { boardScore, climbers, climbWindowStart, sharedRanks, type BoardKind, type PlayerStats } from '../../online/leaderboards';
 import type { Profile } from '../../online/protocol';
 import { LEADERBOARD_MIN_MATCHES } from '../../online/rating';
 import { LeaderboardsView, type BoardRow, type Standing } from './LeaderboardsView';
@@ -107,35 +107,64 @@ export class LeaderboardsPage {
     return backend;
   }
 
-  /** Reads one board's rows, ranked, with the signed-in player marked. */
+  /** Reads one board's rows, ranked, with the signed-in player marked and everyone's win streak filled in. */
   private async readBoard(backend: OnlineBackend, kind: BoardKind): Promise<BoardRow[]> {
+    const rows = await this.readRanking(backend, kind);
+    if (kind === 'streaks') return rows;
+    const streaks = await readStats(backend, rows.map((r) => r.profile.id));
+    return rows.map((row) => ({ ...row, streak: streaks.get(row.profile.id)?.current_streak ?? 0 }));
+  }
+
+  /** Reads one board's players in order and gives them their places. */
+  private async readRanking(backend: OnlineBackend, kind: BoardKind): Promise<BoardRow[]> {
     const meId = backend.user()?.id ?? null;
     if (kind === 'climbers') {
       const changes = await backend.ratingChangesSince(climbWindowStart(new Date()), CLIMB_ROWS_LIMIT);
       const climbs = climbers(changes, BOARD_SIZE);
-      const profiles = new Map((await backend.profiles(climbs.map((c) => c.player))).map((p) => [p.id, p]));
+      const profiles = await readProfiles(backend, climbs.map((c) => c.player));
       // A climber whose account was deleted since has no profile; leave them out.
       const shown = climbs.filter((c) => profiles.has(c.player));
       const ranks = sharedRanks(shown.map((c) => c.gain));
-      return shown.map((climb, i) => ({ rank: ranks[i], profile: profiles.get(climb.player)!, me: climb.player === meId, climb }));
+      return shown.map((climb, i) => ({
+        rank: ranks[i], profile: profiles.get(climb.player)!, me: climb.player === meId, climb, streak: 0,
+      }));
+    }
+    if (kind === 'streaks') {
+      const top = await backend.topStreaks(BOARD_SIZE);
+      const profiles = await readProfiles(backend, top.map((s) => s.player_id));
+      const shown = top.filter((s) => profiles.has(s.player_id));
+      const ranks = sharedRanks(shown.map((s) => s.current_streak));
+      return shown.map((stats, i) => ({
+        rank: ranks[i], profile: profiles.get(stats.player_id)!, me: stats.player_id === meId, stats, streak: stats.current_streak,
+      }));
     }
     const top = await backend.leaderboard(BOARD_SIZE, kind);
     const ranks = sharedRanks(top.map((p) => boardScore(kind, p)));
-    return top.map((profile, i) => ({ rank: ranks[i], profile, me: profile.id === meId }));
+    return top.map((profile, i) => ({ rank: ranks[i], profile, me: profile.id === meId, streak: 0 }));
   }
 
-  /** The signed-in player's place on the rating board, or null when signed out. */
+  /** The signed-in player's place on the rating board and their streaks, or null when signed out. */
   private async readStanding(backend: OnlineBackend): Promise<Standing | null> {
     const me = backend.user();
     if (!me) return null;
-    const [profile] = await backend.profiles([me.id]);
+    const [[profile], stats] = await Promise.all([backend.profiles([me.id]), readStats(backend, [me.id])]);
     if (!profile) return null;
     const [above, listed] = await Promise.all([
       isListed(profile) ? backend.playersRatedAbove(profile.rating) : Promise.resolve(0),
       backend.playersRatedAbove(-1),
     ]);
-    return { profile, rank: isListed(profile) ? above + 1 : null, listed };
+    return { profile, rank: isListed(profile) ? above + 1 : null, listed, stats: stats.get(me.id) ?? null };
   }
+}
+
+/** Reads profiles by id, keyed by id. */
+async function readProfiles(backend: OnlineBackend, ids: string[]): Promise<Map<string, Profile>> {
+  return new Map((await backend.profiles(ids)).map((p) => [p.id, p]));
+}
+
+/** Reads player stats by id, keyed by id (players with no rated match have none). */
+async function readStats(backend: OnlineBackend, ids: string[]): Promise<Map<string, PlayerStats>> {
+  return new Map((await backend.playerStats(ids)).map((s) => [s.player_id, s]));
 }
 
 /** True once a player has enough rated matches for the rating and wins boards. */

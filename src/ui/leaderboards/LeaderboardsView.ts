@@ -1,6 +1,8 @@
 /**
- * The Leaderboards page's DOM: a heading, the "Your standing" card, the
- * board switcher (Top rated / Most wins / This week) and the ranked table.
+ * The Leaderboards page's DOM: a heading, the "Your standing" card (with the
+ * player's rank tier and progress to the next one), the board switcher
+ * (Top rated / Most wins / This week / Streaks) and the ranked table. Each
+ * listed name carries its tier badge and, on a hot win streak, a flame.
  * Pure DOM: it draws what LeaderboardsPage hands it and reports clicks
  * through LeaderboardsActions; it never touches the network.
  *
@@ -8,10 +10,13 @@
  * (`data-flair-for="<player id>"`), kept for the equipped flairs and titles
  * of the cosmetic rewards work.
  */
-import { BOARDS, matchesUntilListed, recordText, winRate, type BoardKind, type Climb } from '../../online/leaderboards';
+import {
+  BOARDS, isHotStreak, matchesUntilListed, recordText, winRate, type BoardKind, type Climb, type PlayerStats,
+} from '../../online/leaderboards';
 import type { Profile } from '../../online/protocol';
 import { formatRating, isProvisional, PROVISIONAL_MATCHES } from '../../online/rating';
-import { clearChildren, htmlEl } from '../dom';
+import { nextTier, playerTier, tierProgress, type Tier } from '../../online/tiers';
+import { clearChildren, htmlEl, svgEl } from '../dom';
 
 /** One ranked row of a board. */
 export interface BoardRow {
@@ -22,6 +27,10 @@ export interface BoardRow {
   me: boolean;
   /** The week's gain, on the climbers board only. */
   climb?: Climb;
+  /** Streaks, on the streaks board only. */
+  stats?: PlayerStats;
+  /** Current ranked win streak (0 when not on one). */
+  streak: number;
 }
 
 /** The signed-in player's standing, as shown in the card above the boards. */
@@ -31,6 +40,8 @@ export interface Standing {
   rank: number | null;
   /** Players listed on the rating board. */
   listed: number;
+  /** Win streaks, or null before the player's first rated match. */
+  stats: PlayerStats | null;
 }
 
 /** What the page asks of its owner. */
@@ -51,7 +62,11 @@ const COLUMNS: Record<BoardKind, [string, string][]> = {
   rating: [['#', ''], ['Player', 'text-left'], ['Rating', 'text-right'], ['W–L–D', 'text-right max-sm:hidden'], ['Win %', 'text-right']],
   wins: [['#', ''], ['Player', 'text-left'], ['Wins', 'text-right'], ['Matches', 'text-right max-sm:hidden'], ['Rating', 'text-right']],
   climbers: [['#', ''], ['Player', 'text-left'], ['Gained', 'text-right'], ['Matches', 'text-right max-sm:hidden'], ['Rating', 'text-right']],
+  streaks: [['#', ''], ['Player', 'text-left'], ['Streak', 'text-right'], ['Best', 'text-right max-sm:hidden'], ['Rating', 'text-right']],
 };
+
+/** Path data of the flame icon shown for a hot streak (24 x 24 grid). */
+const FLAME = 'M12 2c1 3.5 5 5.5 5 10.5A5 5 0 0 1 7 12.5c0-2 1-3.5 2-4.5 0 2 1 3 2 3 0-3-1-5.5 1-9z';
 
 /** Grid template shared by the header row and every player row, so columns line up. */
 const GRID = 'grid grid-cols-[2.25rem_minmax(0,1fr)_4.5rem_5.5rem_4rem] items-center gap-x-3 max-sm:grid-cols-[2rem_minmax(0,1fr)_4.25rem_3.75rem]';
@@ -62,6 +77,8 @@ export class LeaderboardsView {
   private readonly tabs: Record<BoardKind, HTMLButtonElement>;
   private readonly blurb: HTMLElement;
   private readonly table: HTMLElement;
+  /** The signed-in player's streaks, while their standing card is drawn. */
+  private standingStats: PlayerStats | null = null;
 
   /** Builds the page's frame (heading, standing card, board tabs, empty table) inside `host`. */
   constructor(host: HTMLElement, private readonly actions: LeaderboardsActions) {
@@ -71,6 +88,7 @@ export class LeaderboardsView {
       rating: this.buildTab('rating'),
       wins: this.buildTab('wins'),
       climbers: this.buildTab('climbers'),
+      streaks: this.buildTab('streaks'),
     };
     this.blurb = htmlEl('p', { class: 'mt-3 text-sm text-ink-faint' });
     this.table = htmlEl('div', { role: 'table', 'aria-label': 'Leaderboard', class: 'mt-4' });
@@ -111,7 +129,9 @@ export class LeaderboardsView {
     if (rows.length === 0) {
       const text = kind === 'climbers'
         ? 'Nobody has gained rating this week yet. Win a ranked match to top this list.'
-        : 'Nobody is listed yet. Finish 5 ranked matches to be the first.';
+        : kind === 'streaks'
+          ? 'Nobody is on a win streak right now. Win a ranked match to start one.'
+          : 'Nobody is listed yet. Finish 5 ranked matches to be the first.';
       this.setTable([htmlEl('p', { class: 'py-6 text-center text-sm text-ink-faint' }, [text])]);
       return;
     }
@@ -127,6 +147,7 @@ export class LeaderboardsView {
    */
   showStanding(standing: Standing | null): void {
     clearChildren(this.standing);
+    this.standingStats = standing?.stats ?? null;
     const play = htmlEl('button', { type: 'button', class: 'btn btn-gold flex-none' }, [standing ? 'Play ranked' : 'Sign in to play ranked']);
     play.addEventListener('click', () => this.actions.onPlay());
     if (!standing) {
@@ -161,14 +182,47 @@ export class LeaderboardsView {
         stat('Win %', p.games_played > 0 ? `${winRate(p)}%` : '—'),
       ]),
       htmlEl('p', { class: 'mt-3 mb-0 text-sm text-ink-dim' }, [note]),
+      ...this.buildTierBlock(p),
     );
+  }
+
+  /**
+   * The standing card's tier line: the player's tier badge, their win streak,
+   * and a bar showing how far they are toward the next tier. Unranked
+   * players (too few matches) get nothing; the note above says what they need.
+   */
+  private buildTierBlock(p: Profile): HTMLElement[] {
+    const tier = playerTier(p.rating, p.games_played);
+    if (!tier) return [];
+    const next = nextTier(p.rating);
+    const goal = next ? `${next.pointsToGo} points to ${next.tier.name}` : 'Top tier';
+    const fill = htmlEl('span', { class: `block h-full rounded-full tier-fill-${tier.id}` });
+    fill.style.width = `${Math.round(100 * tierProgress(p.rating))}%`;
+    return [htmlEl('div', { class: 'mt-4 border-t border-line pt-4' }, [
+      htmlEl('div', { class: 'flex flex-wrap items-center justify-between gap-2 text-sm' }, [
+        htmlEl('span', { class: 'flex items-center gap-2' }, [tierBadge(tier, true), htmlEl('span', { class: 'text-ink-dim' }, [goal])]),
+        this.streakText(),
+      ]),
+      htmlEl('div', { class: 'mt-2 h-1.5 overflow-hidden rounded-full bg-white/8', 'aria-hidden': 'true' }, [fill]),
+    ])];
+  }
+
+  /** The win streak line of the standing card, filled by showStanding's caller through `standingStats`. */
+  private streakText(): HTMLElement {
+    const stats = this.standingStats;
+    const current = stats?.current_streak ?? 0;
+    const best = stats?.best_streak ?? 0;
+    return htmlEl('span', { class: 'flex items-center gap-1.5 text-ink-dim' }, [
+      ...(isHotStreak(current) ? [flame()] : []),
+      `Win streak ${current} · best ${best}`,
+    ]);
   }
 
   // ---------------------------------------------------------------- helpers
 
   /** Creates one board tab button. */
   private buildTab(kind: BoardKind): HTMLButtonElement {
-    const btn = htmlEl('button', { type: 'button' }, [BOARDS[kind].label]);
+    const btn = htmlEl('button', { type: 'button', class: 'max-sm:px-1.5 max-sm:text-[0.8rem]' }, [BOARDS[kind].label]);
     btn.addEventListener('click', () => this.actions.onBoard(kind));
     return btn;
   }
@@ -180,16 +234,21 @@ export class LeaderboardsView {
       class: `inline-flex size-7 items-center justify-center rounded-full text-xs font-semibold tabular-nums ${MEDALS[row.rank - 1] ?? 'text-ink-faint'}`,
     }, [String(row.rank)]);
     const name = htmlEl('span', { role: 'cell', class: 'flex min-w-0 items-center gap-2' }, [
-      htmlEl('span', { class: `truncate font-medium ${row.me ? 'text-gold-hi' : 'text-ink'}` }, [p.username]),
+      htmlEl('span', { class: `min-w-[4.5rem] truncate font-medium ${row.me ? 'text-gold-hi' : 'text-ink'}` }, [p.username]),
+      ...tierOrNothing(p),
+      ...(isHotStreak(row.streak) ? [htmlEl('span', { class: 'flex flex-none items-center gap-0.5 text-xs font-semibold text-[#ff9b4a]', title: `${row.streak} ranked wins in a row` }, [flame(), String(row.streak)])] : []),
       htmlEl('span', { class: 'flex-none empty:hidden', 'data-flair-for': p.id }),
-      ...(row.me ? [htmlEl('span', { class: 'flex-none rounded-full bg-gold/15 px-1.5 text-[0.68rem] font-medium text-gold' }, ['You'])] : []),
+      // Phones rely on the row's highlight alone, to leave room for the name.
+      ...(row.me ? [htmlEl('span', { class: 'flex-none rounded-full bg-gold/15 px-1.5 text-[0.68rem] font-medium text-gold max-sm:hidden' }, ['You'])] : []),
     ]);
     const rating = formatRating(p.rating, p.games_played);
     const cells: [string, string][] = kind === 'rating'
       ? [[rating, 'font-semibold text-ink'], [recordText(p), 'text-ink-dim max-sm:hidden'], [`${winRate(p)}%`, 'text-ink-dim']]
       : kind === 'wins'
         ? [[String(p.wins), 'font-semibold text-ink'], [String(p.games_played), 'text-ink-dim max-sm:hidden'], [rating, 'text-ink-dim']]
-        : [[`+${row.climb?.gain ?? 0}`, 'font-semibold text-[#7fd6a8]'], [String(row.climb?.matches ?? 0), 'text-ink-dim max-sm:hidden'], [rating, 'text-ink-dim']];
+        : kind === 'streaks'
+          ? [[String(row.stats?.current_streak ?? 0), 'font-semibold text-[#ff9b4a]'], [String(row.stats?.best_streak ?? 0), 'text-ink-dim max-sm:hidden'], [rating, 'text-ink-dim']]
+          : [[`+${row.climb?.gain ?? 0}`, 'font-semibold text-[#7fd6a8]'], [String(row.climb?.matches ?? 0), 'text-ink-dim max-sm:hidden'], [rating, 'text-ink-dim']];
     return htmlEl('div', {
       role: 'row',
       class: `${GRID} rounded-xl px-2 py-2 text-sm tabular-nums ${row.me ? 'bg-gold/8 ring-1 ring-gold/30' : 'odd:bg-white/[0.025]'}`,
@@ -213,4 +272,32 @@ function stat(label: string, value: string): HTMLElement {
     htmlEl('dt', { class: 'text-[0.7rem] text-ink-faint' }, [label]),
     htmlEl('dd', { class: 'm-0 text-lg font-semibold tabular-nums text-ink' }, [value]),
   ]);
+}
+
+/**
+ * A tier badge: a small gem in the tier's colour, with the tier's name
+ * (`withName`, or on wide screens only otherwise, to keep phone rows short).
+ */
+function tierBadge(tier: Tier, withName = false): HTMLElement {
+  const compact = withName ? '' : 'max-sm:bg-transparent max-sm:px-0';
+  return htmlEl('span', {
+    class: `tier-badge tier-${tier.id} inline-flex flex-none items-center gap-1 rounded-full px-1.5 py-px text-[0.68rem] font-semibold ${compact}`,
+    title: `${tier.name} tier`,
+  }, [
+    htmlEl('span', { class: 'tier-gem size-2 rounded-full', 'aria-hidden': 'true' }),
+    htmlEl('span', { class: withName ? '' : 'max-sm:hidden' }, [tier.name]),
+  ]);
+}
+
+/** The tier badge for a listed player, or nothing for an unranked one. */
+function tierOrNothing(p: Profile): HTMLElement[] {
+  const tier = playerTier(p.rating, p.games_played);
+  return tier ? [tierBadge(tier)] : [];
+}
+
+/** The small flame icon of a hot win streak. */
+function flame(): SVGSVGElement {
+  const svg = svgEl('svg', { viewBox: '0 0 24 24', fill: '#ff9b4a', 'aria-hidden': 'true', class: 'size-3.5 flex-none' });
+  svgEl('path', { d: FLAME }, svg);
+  return svg;
 }

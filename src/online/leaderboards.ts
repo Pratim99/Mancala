@@ -2,11 +2,13 @@
  * The Leaderboards tab's rules, kept free of the DOM and the network so they
  * can be tested on their own:
  *
- * - the boards the tab offers (top rated, most wins, this week's climbers),
+ * - the boards the tab offers (top rated, most wins, this week's climbers,
+ *   win streaks),
  * - ranks that share a place on a tie ("1, 2, 2, 4"),
  * - this week's climbers, added up from the public rating_history rows,
  * - a player's win rate and how many ranked matches they still need to be
- *   listed.
+ *   listed,
+ * - when a win streak earns the flame next to a name.
  *
  * Who is listed at all follows rating.ts: a player appears on the rating and
  * wins boards after LEADERBOARD_MIN_MATCHES rated matches. The climbers board
@@ -20,7 +22,7 @@ import { LEADERBOARD_MIN_MATCHES } from './rating';
 export const CLIMB_WINDOW_DAYS = 7;
 
 /** The boards on the Leaderboards tab. */
-export type BoardKind = 'rating' | 'wins' | 'climbers';
+export type BoardKind = 'rating' | 'wins' | 'climbers' | 'streaks';
 
 /** Each board's tab label and the one-line explanation shown under the tabs. */
 export const BOARDS: Record<BoardKind, { label: string; blurb: string }> = {
@@ -36,7 +38,28 @@ export const BOARDS: Record<BoardKind, { label: string; blurb: string }> = {
     label: 'This week',
     blurb: `Rating gained in ranked matches over the last ${CLIMB_WINDOW_DAYS} days. Anyone can make this list.`,
   },
+  streaks: {
+    label: 'Streaks',
+    blurb: 'Ranked matches won in a row. A drawn or lost match ends a streak.',
+  },
 };
+
+/** A win streak this long or longer shows a flame next to the player's name. */
+export const HOT_STREAK = 3;
+
+/** A player's ranked win streaks (one row of player_stats; see the player stats migration). */
+export interface PlayerStats {
+  player_id: string;
+  /** Ranked matches won in a row, up to now. */
+  current_streak: number;
+  /** The longest such run ever. */
+  best_streak: number;
+}
+
+/** True when `streak` earns the flame next to a name. */
+export function isHotStreak(streak: number): boolean {
+  return streak >= HOT_STREAK;
+}
 
 /** One row of rating_history, as read by the tab (see the rating overhaul migration). */
 export interface RatingChange {
@@ -94,7 +117,7 @@ export function sharedRanks(sortedScores: readonly number[]): number[] {
 }
 
 /** The score a board ranks a profile by. */
-export function boardScore(kind: Exclude<BoardKind, 'climbers'>, p: Profile): number {
+export function boardScore(kind: 'rating' | 'wins', p: Profile): number {
   return kind === 'rating' ? p.rating : p.wins;
 }
 

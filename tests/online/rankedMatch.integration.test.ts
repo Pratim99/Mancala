@@ -102,6 +102,14 @@ describe.skipIf(!url || !anonKey || !serviceKey)('ranked matches on Supabase', (
     const [pb] = await bob.profiles([bobId]);
     expect(pa).toMatchObject({ rating: 1220, games_played: 1, wins: 1 });
     expect(pb).toMatchObject({ rating: 1180, games_played: 1, losses: 1 });
+
+    // The win starts Alice's streak; Bob's loss leaves him on none. Anyone may read streaks.
+    const stats = await bob.playerStats([aliceId, bobId]);
+    expect(stats).toEqual(expect.arrayContaining([
+      { player_id: aliceId, current_streak: 1, best_streak: 1 },
+      { player_id: bobId, current_streak: 0, best_streak: 0 },
+    ]));
+    expect((await bob.topStreaks(1000)).map((s) => s.player_id)).toContain(aliceId);
     expect(await alice.myOpenGames(10)).toEqual([]);
   }, 60_000);
 
@@ -143,6 +151,10 @@ describe.skipIf(!url || !anonKey || !serviceKey)('ranked matches on Supabase', (
     expect((await raw.from('rating_history').select('id').eq('player', erin.user()!.id)).data).toEqual([]);
     const [e] = await erin.profiles([erin.user()!.id]);
     expect(e.rating).toBe(1200);
+    // Streaks are written only by rate_match.
+    expect((await raw.rpc('record_match_result', { p_player: erin.user()!.id, p_won: true })).error).not.toBeNull();
+    await raw.from('player_stats').insert({ player_id: erin.user()!.id, current_streak: 99, best_streak: 99 });
+    expect(await erin.playerStats([erin.user()!.id])).toEqual([]);
   }, 30_000);
 
   it('rates by margin with each player\'s own K-factor, records history, and keeps the floor', async () => {
