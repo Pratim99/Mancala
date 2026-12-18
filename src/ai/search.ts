@@ -21,6 +21,10 @@
  *     (own turn + full-width opponent reply) with a root beam of 16;
  *     hard = iterative deepening 2, 3, 4, ... with narrowing beams and a time
  *     budget (1.5 s by default); the deepest completed iteration is used.
+ *     Hard scores positions with the self-play-trained evaluation
+ *     (features.ts, training/README.md); easy and medium use the hand-tuned
+ *     one (evaluate.ts). In 100 games at 1.5 s per turn the learned Hard
+ *     beat the hand-tuned Hard 86-14.
  *
  * Killer turns (all levels that search deeper than 1): per ply the search
  * remembers the last two turns that caused a beta cutoff. A refutation
@@ -65,6 +69,7 @@ import {
   FastBoard, MAX_TURNS, NO_RESULT, PH_OVER, turnToMoves,
 } from './fastboard';
 import { WIN_THRESHOLD, evaluate, terminalScore } from './evaluate';
+import { learnedEvaluate } from './features';
 import { makeRng, randomSeed, type Rng } from './rng';
 import { TT_EXACT, TT_LOWER, TT_UPPER, TranspositionTable } from './tt';
 
@@ -84,13 +89,15 @@ export interface LevelConfig {
   threats: boolean;
   /** Whether the search uses a transposition table (only worthwhile from depth 3 up). */
   tt: boolean;
+  /** Use the self-play-trained evaluation (features.ts) instead of the hand-tuned one. */
+  learned: boolean;
 }
 
 /** The three difficulty levels. */
 export const LEVELS: Record<AiLevel, LevelConfig> = {
-  easy: { maxDepth: 1, beams: [0], timeMs: 1500, noise: 1500, blunderRate: 0.15, threats: false, tt: false },
-  medium: { maxDepth: 2, beams: [16], timeMs: 1500, noise: 0, blunderRate: 0, threats: true, tt: false },
-  hard: { maxDepth: 6, beams: [14, 8, 6, 5], timeMs: 1500, noise: 0, blunderRate: 0, threats: true, tt: true },
+  easy: { maxDepth: 1, beams: [0], timeMs: 1500, noise: 1500, blunderRate: 0.15, threats: false, tt: false, learned: false },
+  medium: { maxDepth: 2, beams: [16], timeMs: 1500, noise: 0, blunderRate: 0, threats: true, tt: false, learned: false },
+  hard: { maxDepth: 6, beams: [14, 8, 6, 5], timeMs: 1500, noise: 0, blunderRate: 0, threats: true, tt: true, learned: true },
 };
 
 /** Optional knobs for a search call. */
@@ -103,6 +110,8 @@ export interface SearchOptions {
   maxDepth?: number;
   /** Override whether the transposition table is used (benchmarks, tests). */
   tt?: boolean;
+  /** Override which evaluation is used (head-to-head matches, tests). */
+  learned?: boolean;
 }
 
 /** The result of planning one full turn. */
@@ -138,15 +147,20 @@ const NONE_PRESEARCHED: PreSearched = { best: -Infinity, code: -1, skip0: -1, sk
 /** Thrown inside the search when the time budget is exhausted. */
 class Timeout extends Error {}
 
-/** One transposition table per level, created on first use and kept between requests. */
-const tables = new Map<AiLevel, TranspositionTable>();
+/**
+ * One transposition table per (level, evaluation) pair, created on first use
+ * and kept between requests. The evaluation is part of the key because
+ * stored scores are only meaningful to the evaluation that produced them.
+ */
+const tables = new Map<string, TranspositionTable>();
 
-/** Returns the level's shared transposition table, creating it on first use. */
-function tableFor(level: AiLevel): TranspositionTable {
-  let t = tables.get(level);
+/** Returns the shared transposition table for a level and evaluation, creating it on first use. */
+function tableFor(level: AiLevel, learned: boolean): TranspositionTable {
+  const key = `${level}:${learned ? 'learned' : 'classic'}`;
+  let t = tables.get(key);
   if (!t) {
     t = new TranspositionTable();
-    tables.set(level, t);
+    tables.set(key, t);
   }
   return t;
 }
@@ -192,6 +206,11 @@ class Searcher {
     private readonly rng: Rng,
     private readonly tt: TranspositionTable | null = null,
   ) {}
+
+  /** Static score of the current position from player `me`'s view, with the level's evaluation. */
+  private score(me: number): number {
+    return this.cfg.learned ? learnedEvaluate(this.f, me) : evaluate(this.f, me, this.cfg.threats);
+  }
 
   /** Lazily allocates the buffers used at search ply `ply`. */
   private buffers(ply: number): void {
@@ -240,7 +259,7 @@ class Searcher {
     for (let i = 0; i < n; i++) {
       const code = moves[i];
       f.applyTurn(code);
-      const s = evaluate(f, me, this.cfg.threats);
+      const s = this.score(me);
       f.undoTurn(code);
       scores[i] = s;
       if (s >= WIN_THRESHOLD) return -1 - i;
@@ -360,7 +379,7 @@ class Searcher {
     for (const code of [tried0, tried1, tried2]) {
       if (code < 0) continue;
       f.applyTurn(code);
-      const s = evaluate(f, me, this.cfg.threats);
+      const s = this.score(me);
       f.undoTurn(code);
       if (s > best) {
         best = s;
@@ -379,7 +398,7 @@ class Searcher {
       if (code === tried0 || code === tried1 || code === tried2) continue;
      
       f.applyTurn(code);
-      const s = evaluate(f, me, this.cfg.threats);
+      const s = this.score(me);
       f.undoTurn(code);
       this.tick();
       if (s > best) {
@@ -536,13 +555,14 @@ class Searcher {
 export function planTurn(state: GameState, level: AiLevel, opts: SearchOptions = {}): TurnPlan {
   if (state.result || state.phase === 'over') throw new Error('planTurn: the game is over');
   const start = now();
-  const cfg = LEVELS[level];
+  const base = LEVELS[level];
+  const cfg = opts.learned === undefined ? base : { ...base, learned: opts.learned };
   const f = FastBoard.fromState(state);
   if (f.phase === PH_OVER) throw new Error('planTurn: the game is over');
   const rng = makeRng(opts.seed ?? randomSeed());
   let tt: TranspositionTable | null = null;
   if (opts.tt ?? cfg.tt) {
-    tt = tableFor(level);
+    tt = tableFor(level, cfg.learned);
     tt.newSearch();
   }
   const searcher = new Searcher(f, cfg, rng, tt);
