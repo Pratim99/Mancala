@@ -12,6 +12,7 @@ import { legalMoves } from '../../src/core';
 import { OnlineError, createSupabaseBackend, type OnlineBackend } from '../../src/online/backend';
 import { replay, type OnlineGame } from '../../src/online/protocol';
 import { RATING_FLOOR, matchScore, ratingChange } from '../../src/online/rating';
+import { BETWEEN_GAMES_MS } from '../../src/online/match';
 import { CLOCK_GRACE_SECONDS, TIME_CONTROLS } from '../../src/online/turnClock';
 
 const url = import.meta.env.SUPABASE_TEST_URL as string | undefined;
@@ -192,4 +193,27 @@ describe.skipIf(!url || !anonKey || !serviceKey)('ranked matches on Supabase', (
     const [j] = await jon.profiles([jon.user()!.id]);
     expect(j.rating).toBe(RATING_FLOOR);
   }, 90_000);
+
+  it('holds the next game\'s clock during the break, and starts it at the first move', async () => {
+    const kim = await newPlayer('kim');
+    const lou = await newPlayer('lou');
+    const game1 = await startMatch(kim, lou);
+    const before = Date.now();
+    const game2 = (await lose(lou, game1))!;
+    // Lou plays Dark in game 2; their turn starts once the break is over.
+    const startsAt = Date.parse(game2.turn_started_at);
+    expect(startsAt).toBeGreaterThan(before + BETWEEN_GAMES_MS - 5_000);
+    expect(startsAt).toBeLessThan(Date.now() + BETWEEN_GAMES_MS + 5_000);
+
+    // Kim cannot call Lou gone or out of time during the break.
+    await expectCode(kim.send({ action: 'abandon', gameId: game2.id }), 'conflict');
+    await expectCode(kim.send({ action: 'timeout', gameId: game2.id }), 'conflict');
+
+    // Lou's first move starts the clock at once; the sow is charged from it.
+    const placed = await lou.send({ action: 'move', gameId: game2.id, seq: 0, move: legalMoves(replay([]))[0] });
+    expect(Date.parse(placed.turn_started_at)).toBeLessThan(Date.now() + 5_000);
+    const sown = await lou.send({ action: 'move', gameId: game2.id, seq: 1, move: legalMoves(replay(placed.moves))[0] });
+    expect(sown.clock_ms[0]).toBeGreaterThan(RANKED.baseMs + RANKED.incrementMs - 10_000);
+    expect(sown.clock_ms[0]).toBeLessThanOrEqual(RANKED.baseMs + RANKED.incrementMs);
+  }, 60_000);
 });

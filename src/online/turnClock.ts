@@ -45,11 +45,22 @@ export type ClockFields = Pick<OnlineGame, 'turn_started_at' | 'clock_ms' | 'to_
 /**
  * Milliseconds left on `side`'s clock at time `now` (negative once it has
  * run out). The stored bank is as of the start of the current turn, so the
- * player to move has also used up the time since then.
+ * player to move has also used up the time since then. A turn can start in
+ * the future (the break between games of a match, BETWEEN_GAMES_MS in
+ * match.ts); until then nothing is used up.
  */
 export function timeLeft(game: ClockFields, side: Player, now: number): number {
   const bank = game.clock_ms[side];
-  return side === game.to_move ? bank - (now - Date.parse(game.turn_started_at)) : bank;
+  return side === game.to_move ? bank - Math.max(0, now - Date.parse(game.turn_started_at)) : bank;
+}
+
+/**
+ * Milliseconds until the clock of the player to move starts, or 0 once it is
+ * running. Only the first turn of a match's later games starts in the
+ * future; a first move starts it at once.
+ */
+export function clockStartsInMs(game: Pick<ClockFields, 'turn_started_at'>, now: number): number {
+  return Math.max(0, Date.parse(game.turn_started_at) - now);
 }
 
 /** Milliseconds left on the clock of the player to move at time `now`. */

@@ -10,10 +10,11 @@ import { legalMoves } from '../../src/core';
 import { parseRequest } from '../../server/game/handler';
 import { planMatchUpdate } from '../../server/game/match';
 import { ServiceError, cancelGame, createGame, joinGame, playMove, resign, secureRandom } from '../../server/game/service';
+import { claimAbandon } from '../../server/game/abandon';
 import { claimTimeout } from '../../server/game/timeout';
-import type { OnlineMatch } from '../../src/online/match';
+import { BETWEEN_GAMES_MS, type OnlineMatch } from '../../src/online/match';
 import { replay, sideOf, type OnlineGame } from '../../src/online/protocol';
-import { CLOCK_GRACE_SECONDS, TIME_CONTROLS } from '../../src/online/turnClock';
+import { CLOCK_GRACE_SECONDS, TIME_CONTROLS, clockStartsInMs, timeLeft, turnTimedOut } from '../../src/online/turnClock';
 import { MemoryStore } from './memoryStore';
 
 const RANKED_CLOCK = [TIME_CONTROLS.ranked.baseMs, TIME_CONTROLS.ranked.baseMs];
@@ -123,9 +124,9 @@ describe('ranked matches', () => {
     const ended = await claimTimeout(store, 'bob', game.id, () => clock.t);
     expect(ended.result).toEqual({ winner: 1, reason: 'timeout' });
     expect(matchOf(store, game)).toMatchObject({ points: [0, 2], games_played: 1 });
-    // The next game's clock starts fresh from now, not from the old game.
+    // The next game's clock starts fresh after the break, not from the old game.
     const g2 = (await store.getGame(ended.next_game!))!;
-    expect(Date.parse(g2.turn_started_at)).toBe(clock.t);
+    expect(Date.parse(g2.turn_started_at)).toBe(clock.t + BETWEEN_GAMES_MS);
   });
 
   it('lets a player concede the whole match, whatever the score', async () => {
@@ -151,7 +152,35 @@ describe('match planning', () => {
   it('scores a drawn game half a point each', () => {
     const plan = planMatchUpdate(matchRow(), { match_game: 1 }, { winner: null, reason: 'draw' });
     expect(plan).toMatchObject({ points: [1, 1], games_played: 1, result: null, score: null });
-    expect(plan.next).toMatchObject({ dark: 'bob', light: 'alice' });
+    expect(plan.next).toMatchObject({ dark: 'bob', light: 'alice', start_delay_ms: BETWEEN_GAMES_MS });
+  });
+
+  it('holds the next game\'s clock during the break between games', async () => {
+    const clock = { t: Date.parse('2026-12-18T12:00:00Z') };
+    const { store, game } = await startMatch(0, new MemoryStore(() => clock.t));
+    const g2 = (await lose(store, game, 'bob'))!;
+    // Bob (Dark in game 2) is still reading the result: nothing comes off his clock.
+    expect(clockStartsInMs(g2, clock.t)).toBe(BETWEEN_GAMES_MS);
+    clock.t += BETWEEN_GAMES_MS / 2;
+    expect(timeLeft(g2, 0, clock.t)).toBe(TIME_CONTROLS.ranked.baseMs);
+    // Nobody can call him gone or out of time during the break.
+    await expect(claimAbandon(store, 'alice', g2.id, () => clock.t)).rejects.toBeInstanceOf(ServiceError);
+    expect(turnTimedOut(g2, clock.t)).toBe(false);
+    // His first move, half-way through the break, starts his clock then.
+    const placed = await playMove(store, 'bob', g2.id, 0, legalMoves(replay([]))[0], () => clock.t);
+    expect(Date.parse(placed.turn_started_at)).toBe(clock.t);
+    clock.t += 4000;
+    const sown = await playMove(store, 'bob', g2.id, 1, legalMoves(replay(placed.moves))[0], () => clock.t);
+    expect(sown.clock_ms[0]).toBe(TIME_CONTROLS.ranked.baseMs - 4000 + TIME_CONTROLS.ranked.incrementMs);
+  });
+
+  it('starts the clock when the break ends if the first player has not moved', async () => {
+    const clock = { t: Date.parse('2026-12-18T12:00:00Z') };
+    const { store, game } = await startMatch(0, new MemoryStore(() => clock.t));
+    const g2 = (await lose(store, game, 'bob'))!;
+    clock.t += BETWEEN_GAMES_MS + 10_000;
+    expect(clockStartsInMs(g2, clock.t)).toBe(0);
+    expect(timeLeft(g2, 0, clock.t)).toBe(TIME_CONTROLS.ranked.baseMs - 10_000);
   });
 
   it('ends a match drawn 2½–2½ after five games', () => {

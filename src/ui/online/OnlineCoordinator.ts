@@ -35,7 +35,7 @@ import { formatRating } from '../../online/rating';
 import { Captcha, loadTurnstile } from '../../online/turnstile';
 import { readSaved, writeSaved } from '../storage';
 import { OnlineView, describeEnd, type MatchModel, type OnlineActions } from './OnlineView';
-import { timeLeft, turnTimedOut } from '../../online/turnClock';
+import { clockStartsInMs, timeLeft, turnTimedOut } from '../../online/turnClock';
 import { Matchmaker } from './Matchmaker';
 import { ActivityWatcher } from './ActivityWatcher';
 import { IDLE_LIMIT_MS, IDLE_WARNING_MS, mayHaveLeft } from '../../online/presence';
@@ -482,6 +482,7 @@ export class OnlineCoordinator implements OnlineActions {
       msLeft: [timeLeft(game, 0, now), timeLeft(game, 1, now)],
       toMove: game.to_move,
       yours: game.to_move === this.side(),
+      startsInMs: clockStartsInMs(game, now),
     });
     const side = this.side();
     if (side === null) return;

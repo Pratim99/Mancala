@@ -6,7 +6,7 @@
  * with the game's final move (commit_game_change in supabase/migrations).
  */
 import type { Player } from '../../src/core';
-import { addGameResult, leaderOf, matchOutcome, otherRole, sideOfA, type MatchResult, type MatchRole, type OnlineMatch } from '../../src/online/match';
+import { BETWEEN_GAMES_MS, addGameResult, leaderOf, matchOutcome, otherRole, sideOfA, type MatchResult, type MatchRole, type OnlineMatch } from '../../src/online/match';
 import type { OnlineGame, OnlineResult } from '../../src/online/protocol';
 import { matchScore } from '../../src/online/rating';
 import { TIME_CONTROLS } from '../../src/online/turnClock';
@@ -18,6 +18,8 @@ export interface NextGame {
   /** Both players' starting clocks, [dark, light] in milliseconds. */
   clock_ms: [number, number];
   increment_ms: number;
+  /** How long after it is created the first player's clock starts (BETWEEN_GAMES_MS). */
+  start_delay_ms: number;
 }
 
 /** The change to a match when one of its games ends. */
@@ -71,5 +73,6 @@ function nextGame(match: OnlineMatch, gameNumber: number): NextGame {
     light: aSide === 0 ? b : a,
     clock_ms: [baseMs, baseMs],
     increment_ms: incrementMs,
+    start_delay_ms: BETWEEN_GAMES_MS,
   };
 }
