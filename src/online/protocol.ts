@@ -85,6 +85,10 @@ export interface Profile {
   wins: number;
   losses: number;
   draws: number;
+  /** Equipped flair (a cosmetic item id), shown beside the name; absent on rows read before the cosmetics migration. */
+  flair?: string | null;
+  /** Equipped title (a cosmetic item id), shown under the name. */
+  title?: string | null;
 }
 
 /** A request to the game function. Every request needs a signed-in user. */
