@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
-  CLIMB_WINDOW_DAYS, HOT_STREAK, climbWindowStart, climbers, isHotStreak, matchesUntilListed, recordText, sharedRanks, winRate,
+  CLIMB_WINDOW_DAYS, HOT_STREAK, boardScore, climbWindowStart, climbers, isHotStreak, matchesUntilListed, recordText, sharedRanks, winRate,
   type RatingChange,
 } from '../../src/online/leaderboards';
 import { LEADERBOARD_MIN_MATCHES } from '../../src/online/rating';
@@ -46,6 +46,14 @@ describe('climbers', () => {
   it('starts the window the right number of days back', () => {
     const now = new Date('2026-12-18T00:00:00Z');
     expect(now.getTime() - climbWindowStart(now).getTime()).toBe(CLIMB_WINDOW_DAYS * 86_400_000);
+  });
+});
+
+describe('board scores', () => {
+  it('ranks the rating board by rating and the wins board by matches won', () => {
+    const p = { rating: 1432, wins: 17 } as Parameters<typeof boardScore>[1];
+    expect(boardScore('rating', p)).toBe(1432);
+    expect(boardScore('wins', p)).toBe(17);
   });
 });
 
