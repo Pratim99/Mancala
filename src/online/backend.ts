@@ -9,9 +9,13 @@
 import type { Session, SupabaseClient } from '@supabase/supabase-js';
 import { authReturnUrl, readAuthRedirect, type AuthRedirect } from './authRedirect';
 import type { OnlineConfig } from './config';
-import type { OnlineMatch } from './match';
+import type { GameMode, OnlineMatch } from './match';
+import type { SeekStatus } from './matchmaking';
 import type { GameErrorCode, GameRequest, GameResponse, OnlineGame, Profile } from './protocol';
 import { LEADERBOARD_MIN_MATCHES } from './rating';
+
+/** The reply to a matchmaking request: the game once paired, or the search's status (null: not searching). */
+export type SeekReply = { game: OnlineGame } | { seeking: SeekStatus | null };
 
 /** The signed-in account. */
 export interface AuthUser {
@@ -113,6 +117,24 @@ export interface OnlineBackend {
   getMatch(id: string): Promise<OnlineMatch | null>;
   /** Sends a request to the game server function and returns the updated game. */
   send(req: GameRequest): Promise<OnlineGame>;
+  /**
+   * Looks for an opponent (or, while already looking, checks in and tries
+   * again). Resolves to the game once paired, otherwise to the search's status.
+   */
+  seek(mode: GameMode): Promise<SeekReply>;
+  /** Stops looking for an opponent; resolves to the game if a pairing got there first. */
+  unseek(): Promise<SeekReply>;
+  /**
+   * Stops looking for an opponent as the page closes: the request is sent in
+   * the background and outlives the page. Best effort; the server also drops
+   * players who stop checking in.
+   */
+  unseekOnExit(): void;
+  /**
+   * Calls `onMatched` with the game's id as soon as another player's request
+   * pairs the signed-in player. Returns a function that stops listening.
+   */
+  watchQueue(onMatched: (gameId: string) => void): () => void;
   /**
    * Streams updates of one game to `onGame`: the current row as soon as the
    * live channel is connected (and again after every reconnect), then every
@@ -371,26 +393,71 @@ class SupabaseBackend implements OnlineBackend {
     return { ...game, code: typeof data === 'string' ? data : '' };
   }
 
-  /** POSTs a request to the game function with the session token. */
+  /** Sends a game request and returns the updated game. */
   async send(req: GameRequest): Promise<OnlineGame> {
+    const body = await this.post(req);
+    if ('game' in body) return body.game;
+    throw new OnlineError('server_error', 'The game server sent an unexpected reply.');
+  }
+
+  /** Sends a matchmaking request. */
+  seek(mode: GameMode): Promise<SeekReply> {
+    return this.post({ action: 'seek', mode });
+  }
+
+  /** Leaves the matchmaking queue. */
+  unseek(): Promise<SeekReply> {
+    return this.post({ action: 'unseek' });
+  }
+
+  /** Leaves the queue with a keepalive request, which the browser finishes even after the page is gone. */
+  unseekOnExit(): void {
+    if (!this.accessToken) return;
+    void fetch(this.functionUrl(), {
+      method: 'POST', keepalive: true, headers: this.headers(), body: JSON.stringify({ action: 'unseek' } satisfies GameRequest),
+    }).catch(() => {});
+  }
+
+  /** Subscribes to the signed-in player's private queue channel. */
+  watchQueue(onMatched: (gameId: string) => void): () => void {
+    const me = this.current?.id;
+    if (!me) return () => {};
+    let stopped = false;
+    const channel = this.client.channel(`queue:${me}`, { config: { private: true } });
+    channel
+      .on('broadcast', { event: 'matched' }, ({ payload }) => {
+        const id = (payload as { game_id?: unknown }).game_id;
+        if (!stopped && typeof id === 'string') onMatched(id);
+      })
+      .subscribe();
+    return () => {
+      stopped = true;
+      void this.client.removeChannel(channel);
+    };
+  }
+
+  /** The game server function's address. */
+  private functionUrl(): string {
+    return `${this.config.url}/functions/v1/game`;
+  }
+
+  /** Headers for a request to the game function: the session token and the project key. */
+  private headers(): Record<string, string> {
+    return { Authorization: `Bearer ${this.accessToken}`, apikey: this.config.anonKey, 'Content-Type': 'application/json' };
+  }
+
+  /** POSTs a request to the game function with the session token; returns its successful reply or throws an OnlineError. */
+  private async post(req: GameRequest): Promise<Exclude<GameResponse, { error: unknown }>> {
     if (!this.accessToken) throw new OnlineError('unauthorized', 'Please sign in to play online.');
     let res: Response;
     try {
-      res = await fetch(`${this.config.url}/functions/v1/game`, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${this.accessToken}`,
-          apikey: this.config.anonKey,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(req),
-      });
+      res = await fetch(this.functionUrl(), { method: 'POST', headers: this.headers(), body: JSON.stringify(req) });
     } catch {
       throw new OnlineError('network', 'Could not reach the game server. Check your connection.');
     }
     const body = (await res.json().catch(() => null)) as GameResponse | null;
-    if (body && 'game' in body) return body.game;
     if (body && 'error' in body) throw new OnlineError(body.error.code, body.error.message);
+    if (body && ('game' in body || 'seeking' in body)) return body;
     throw new OnlineError('server_error', `The game server replied with HTTP ${res.status}.`);
   }
 

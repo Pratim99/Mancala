@@ -35,6 +35,10 @@ export interface OnlineActions {
   cancelPasswordReset(): void;
   /** Starts a casual game or a ranked match, playing `side` in the first game. */
   createGame(side: Player, mode: GameMode): void;
+  /** Looks for an opponent for `mode` through matchmaking. */
+  findOpponent(mode: GameMode): void;
+  /** Stops looking for an opponent. */
+  cancelSearch(): void;
   joinGame(code: string): void;
   resumeGame(gameId: string): void;
   cancelGame(): void;
@@ -57,6 +61,17 @@ export interface OpenGameItem {
 export interface LobbyModel {
   profile: Profile | null;
   openGames: OpenGameItem[];
+}
+
+/** A search for an opponent in progress, as shown in the card. */
+export interface SearchModel {
+  mode: GameMode;
+  /** The rating the search uses, or null until the server has answered. */
+  rating: number | null;
+  /** How long the player has been searching, in milliseconds. */
+  waitedMs: number;
+  /** How far from their rating an opponent may be right now (ranked), or null for any rating. */
+  range: number | null;
 }
 
 /** Both players' clocks in an active game, as shown in the card. */
@@ -132,6 +147,14 @@ export class OnlineView {
   /** The sign-in form's submit button and human-check note, while that form is shown. */
   private authSubmit: HTMLButtonElement | null = null;
   private captchaNote: HTMLElement | null = null;
+  /** The search screen's time and range lines, while it is shown. */
+  private searchLines: { time: HTMLElement; range: HTMLElement } | null = null;
+  /**
+   * The lobby's choices (game type, your colour in game 1). The lobby is
+   * drawn again once your games have loaded, so the choices are kept here
+   * rather than reset by every redraw.
+   */
+  private lobbyChoice: { mode: GameMode; side: Player } = { mode: 'ranked', side: 0 };
 
   /** Builds both cards' frames inside the panel's online and leaderboard slots. */
   constructor(host: HTMLElement, leaderboardHost: HTMLElement, private readonly actions: OnlineActions) {
@@ -327,10 +350,16 @@ export class OnlineView {
       htmlEl('option', { value: '1' }, ['Light']),
     ]);
     const mode = htmlEl('select', { name: 'mode', class: SELECT }, [
-      htmlEl('option', { value: 'ranked' }, [`Ranked match · best of ${MATCH_GAMES} · ${describeTimeControl(TIME_CONTROLS.ranked)}`]),
-      htmlEl('option', { value: 'casual' }, [`Casual game · ${describeTimeControl(TIME_CONTROLS.casual)} · unrated`]),
+      htmlEl('option', { value: 'ranked' }, [describeMode('ranked')]),
+      htmlEl('option', { value: 'casual' }, [describeMode('casual')]),
     ]);
-    const create = htmlEl('button', { type: 'button', class: 'btn btn-gold' }, ['New game']);
+    side.value = String(this.lobbyChoice.side);
+    mode.value = this.lobbyChoice.mode;
+    side.addEventListener('change', () => { this.lobbyChoice.side = Number(side.value) as Player; });
+    mode.addEventListener('change', () => { this.lobbyChoice.mode = mode.value as GameMode; });
+    const find = htmlEl('button', { type: 'button', class: 'btn btn-gold' }, ['Find opponent']);
+    find.addEventListener('click', () => this.actions.findOpponent(mode.value as GameMode));
+    const create = htmlEl('button', { type: 'button', class: 'btn' }, ['New game']);
     create.addEventListener('click', () => this.actions.createGame(Number(side.value) as Player, mode.value as GameMode));
 
     const code = htmlEl('input', {
@@ -351,6 +380,9 @@ export class OnlineView {
     this.setBody([
       who,
       htmlEl('label', { class: LABEL }, ['Game type', mode]),
+      find,
+      htmlEl('p', { class: '-mt-1.5 text-xs text-ink-faint' }, ['Plays someone who is also looking: ranked by similar rating. Colours are drawn at random.']),
+      htmlEl('h3', { class: 'text-xs font-medium text-ink-faint' }, ['Or invite a friend']),
       htmlEl('div', { class: 'grid grid-cols-[1fr_auto] items-end gap-2' }, [htmlEl('label', { class: LABEL }, ['You play (first game)', side]), create]),
       joinForm,
       ...(games.length ? [htmlEl('div', { class: 'flex flex-col gap-1.5' }, [
@@ -358,6 +390,31 @@ export class OnlineView {
       ])] : []),
       signOut,
     ]);
+  }
+
+  /**
+   * Shows the search for an opponent: the game type, how long it has run,
+   * which ratings are accepted right now, and a Cancel button. Later
+   * updates go through updateSearch, which changes only the lines that move.
+   */
+  showSearch(model: SearchModel): void {
+    const time = htmlEl('p', { class: 'animate-pulse text-lg font-semibold text-ink tabular-nums', 'data-search': '' });
+    const range = htmlEl('p', { class: 'text-sm text-ink-dim tabular-nums' });
+    this.setBody([
+      htmlEl('p', { class: 'text-xs font-medium text-ink-faint' }, [describeMode(model.mode)]),
+      time,
+      range,
+      this.button('Cancel search', () => this.actions.cancelSearch()),
+    ]);
+    this.searchLines = { time, range };
+    this.updateSearch(model);
+  }
+
+  /** Refreshes the search screen's time and rating-range lines (no-op when it is not shown). */
+  updateSearch(model: SearchModel): void {
+    if (!this.searchLines) return;
+    this.searchLines.time.textContent = `Looking for an opponent… ${formatClock(model.waitedMs)}`;
+    this.searchLines.range.textContent = describeSearchRange(model);
   }
 
   /**
@@ -434,7 +491,7 @@ export class OnlineView {
           ]),
         );
       } else {
-        if (match?.match.status === 'finished') rows.push(htmlEl('p', { class: 'text-sm text-gold-hi' }, [describeMatchEnd(match)]));
+        if (match?.match.status === 'finished') rows.push(htmlEl('p', { class: 'text-sm text-gold-hi' }, [describeMatchEnd(match, game.result?.reason === 'abandon')]));
         rows.push(this.button('Back to lobby', () => this.actions.backToLobby(), undefined, true));
       }
     }
@@ -496,6 +553,7 @@ export class OnlineView {
   private setBody(children: HTMLElement[]): void {
     this.authSubmit = null;
     this.captchaNote = null;
+    this.searchLines = null;
     clearChildren(this.body);
     this.body.append(...children);
   }
@@ -573,6 +631,21 @@ function ratingTitle(p: Profile): string {
     : '';
 }
 
+/** The game type as one line, e.g. "Ranked match · best of 5 · 10+5". */
+function describeMode(mode: GameMode): string {
+  return mode === 'ranked'
+    ? `Ranked match · best of ${MATCH_GAMES} · ${describeTimeControl(TIME_CONTROLS.ranked)}`
+    : `Casual game · ${describeTimeControl(TIME_CONTROLS.casual)} · unrated`;
+}
+
+/** Which opponents a search accepts right now, e.g. "Your rating 1200 · opponents 1100–1300". */
+export function describeSearchRange(model: SearchModel): string {
+  if (model.mode === 'casual') return 'The first player looking for a casual game.';
+  if (model.rating === null) return 'Opponents close to your rating.';
+  if (model.range === null) return `Your rating ${model.rating} · any opponent now`;
+  return `Your rating ${model.rating} · opponents ${model.rating - model.range}–${model.rating + model.range}`;
+}
+
 /** "3–1–0" style win–loss–draw record. */
 function record(p: Profile): string {
   return `${p.wins}–${p.losses}–${p.draws}`;
@@ -587,6 +660,7 @@ export function describeEnd(game: OnlineGame, side: Player | null, players: [Pro
   const winner = side === r.winner ? 'You' : players[r.winner]?.username ?? PLAYER_NAMES[r.winner];
   const how = r.reason === 'resign' ? 'by resignation'
     : r.reason === 'timeout' ? 'on time (the other clock ran out)'
+      : r.reason === 'abandon' ? 'because the other player left (no activity for 2 minutes)'
       : r.reason === 'wells' ? 'by holding 5 wells' : 'on the final count';
   return `${winner} won ${how}.`;
 }
@@ -607,8 +681,9 @@ export function describeScore(model: MatchModel): string {
  * One sentence on how a finished match ended, with the local player's rating
  * change: "You won the match 3–1." or, when the loser conceded before the
  * score decided it, "You won the match: bob conceded at 1–1."
+ * `left` says the last game ended because the loser left: "bob left the match at 1–1."
  */
-export function describeMatchEnd(model: MatchModel): string {
+export function describeMatchEnd(model: MatchModel, left = false): string {
   const { match, role, names } = model;
   const winner = match.result?.winner ?? null;
   const delta = role && match.rating_delta ? match.rating_delta[role === 'a' ? 0 : 1] : null;
@@ -622,7 +697,7 @@ export function describeMatchEnd(model: MatchModel): string {
   const decided = matchOutcome(match.points, match.games_played)?.winner === winner;
   if (decided) return `${nameOf(winner)} won the match ${score}.${rating}`;
   const loser = otherRole(winner);
-  return `${nameOf(winner)} won the match: ${loser === role ? 'you' : nameOf(loser)} conceded at ${score}.${rating}`;
+  return `${nameOf(winner)} won the match: ${loser === role ? 'you' : nameOf(loser)} ${left ? 'left' : 'conceded'} at ${score}.${rating}`;
 }
 
 /** The card's first line: the kind of game, and for a ranked game its number and the match score. */

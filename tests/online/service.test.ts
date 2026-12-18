@@ -12,6 +12,7 @@ import {
 import {
   CODE_ALPHABET, isNewer, normalizeCode, parseMove, replay, sameMove, sideOf, type OnlineGame,
 } from '../../src/online/protocol';
+import { MemoryQueue } from './memoryQueue';
 import { MemoryRateLimiter } from './memoryRateLimiter';
 import { MemoryStore } from './memoryStore';
 
@@ -161,6 +162,7 @@ describe('game function HTTP handler', () => {
     });
     const res = await handleRequest(req, {
       store,
+      queue: new MemoryQueue(store),
       authenticate: async (t) => (t.startsWith('token-') ? t.slice(6) : null),
       rateLimiter: limiter,
     });
@@ -249,13 +251,18 @@ describe('rate limit buckets', () => {
   it('counts every request generally and costly actions on their own', () => {
     expect(bucketsFor({ action: 'create', side: 0 })).toEqual(['request', 'create']);
     expect(bucketsFor({ action: 'join', code: 'ABCDEF' })).toEqual(['request', 'join']);
+    expect(bucketsFor({ action: 'seek', mode: 'ranked' })).toEqual(['request', 'seek']);
+    expect(bucketsFor({ action: 'unseek' })).toEqual(['request', 'seek']);
     expect(bucketsFor({ action: 'resign', gameId: 'g' })).toEqual(['request']);
     expect(bucketsFor(null)).toEqual(['request']);
   });
 
   it('stops at the first bucket over its limit', async () => {
     const limiter = new MemoryRateLimiter();
-    const limits = { request: { limit: 1, windowSeconds: 60 }, create: { limit: 5, windowSeconds: 60 }, join: { limit: 5, windowSeconds: 60 } };
+    const limits = {
+      request: { limit: 1, windowSeconds: 60 }, create: { limit: 5, windowSeconds: 60 },
+      join: { limit: 5, windowSeconds: 60 }, seek: { limit: 5, windowSeconds: 60 },
+    };
     expect(await checkRateLimits(limiter, 'u', { action: 'create', side: 0 }, limits)).toBeNull();
     expect(await checkRateLimits(limiter, 'u', { action: 'create', side: 0 }, limits)).toBe('request');
     // The refused request did not use up the create budget.

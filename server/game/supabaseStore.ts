@@ -85,6 +85,20 @@ export function supabaseStore(db: SupabaseClient): GameStore {
       return data as OnlineMatch | null;
     },
 
+    /** Records activity through touch_game_activity, which stamps it with the database's clock. */
+    async touchActivity(gameId: string, userId: string) {
+      const { error } = await db.rpc('touch_game_activity', { p_game: gameId, p_user: userId });
+      check(error);
+    },
+
+    /** Reads when a player was last active in a game. */
+    async getActivity(gameId: string, userId: string) {
+      if (!UUID.test(gameId)) return null;
+      const { data, error } = await db.from('game_activity').select('active_at').eq('game_id', gameId).eq('user_id', userId).maybeSingle();
+      check(error);
+      return (data as { active_at: string } | null)?.active_at ?? null;
+    },
+
     /** Aborts a game that is still waiting. */
     async abort(id: string) {
       const { data, error } = await db.from('games')

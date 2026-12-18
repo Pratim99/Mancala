@@ -14,7 +14,7 @@
 import type { GameRequest } from '../../src/online/protocol';
 
 /** A counter that limits how often one account may do one kind of thing. */
-export type RateBucket = 'request' | 'create' | 'join';
+export type RateBucket = 'request' | 'create' | 'join' | 'seek';
 
 /** At most `limit` hits per `windowSeconds`, counted in fixed windows. */
 export interface RateRule {
@@ -30,6 +30,12 @@ export const RATE_LIMITS: Record<RateBucket, RateRule> = {
   create: { limit: 20, windowSeconds: 600 },
   /** Join attempts (each one tries an invite code): 30 every 10 minutes. */
   join: { limit: 30, windowSeconds: 600 },
+  /**
+   * Matchmaking (looking for an opponent, or stopping): 30 a minute. A
+   * waiting browser checks in every 5 seconds (12 a minute), so this leaves
+   * room for cancelling and searching again, but not for flooding the queue.
+   */
+  seek: { limit: 30, windowSeconds: 60 },
 };
 
 /** Counts hits per account and bucket. */
@@ -45,6 +51,7 @@ export interface RateLimiter {
 export function bucketsFor(req: GameRequest | null): RateBucket[] {
   if (req?.action === 'create') return ['request', 'create'];
   if (req?.action === 'join') return ['request', 'join'];
+  if (req?.action === 'seek' || req?.action === 'unseek') return ['request', 'seek'];
   return ['request'];
 }
 

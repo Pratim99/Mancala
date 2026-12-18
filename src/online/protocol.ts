@@ -10,12 +10,17 @@ import {
   DIRECTIONS, applyMove, newGame, type GameResult, type GameState, type Move, type Player, type WinReason,
 } from '../core';
 import type { GameMode } from './match';
+import type { SeekStatus } from './matchmaking';
 
 /** Lifecycle of an online game. */
 export type GameStatus = 'waiting' | 'active' | 'finished' | 'aborted';
 
-/** How an online game ended: any rules-engine reason, a resignation, or a player's clock running out. */
-export type OnlineWinReason = WinReason | 'resign' | 'timeout';
+/**
+ * How an online game ended: any rules-engine reason, a resignation, a
+ * player's clock running out, or a player leaving (idle for 2 minutes in
+ * their turn, see presence.ts).
+ */
+export type OnlineWinReason = WinReason | 'resign' | 'timeout' | 'abandon';
 
 /** Result of a finished online game. `winner` is null only for a draw. */
 export interface OnlineResult {
@@ -92,7 +97,19 @@ export type GameRequest =
   | { action: 'resign'; gameId: string; match?: boolean }
   | { action: 'cancel'; gameId: string }
   /** Ends the game as a loss for the player to move if their clock has run out. */
-  | { action: 'timeout'; gameId: string };
+  | { action: 'timeout'; gameId: string }
+  /** Tells the server the player is using the page (see presence.ts). */
+  | { action: 'active'; gameId: string }
+  /** Ends the game in the caller's favour if the player to move has left (ranked: the whole match). */
+  | { action: 'abandon'; gameId: string }
+  /**
+   * Looks for an opponent (see matchmaking.ts): joins the queue for `mode`,
+   * or, when already waiting, checks in and tries pairing again. Answered
+   * with the new game once paired, otherwise with the search's status.
+   */
+  | { action: 'seek'; mode: GameMode }
+  /** Stops looking for an opponent. Answered with the game if a pairing got there first. */
+  | { action: 'unseek' };
 
 /** Machine-readable error codes the game function can return. */
 export type GameErrorCode =
@@ -105,9 +122,13 @@ export type GameErrorCode =
   | 'rate_limited'
   | 'server_error';
 
-/** The game function's reply: the updated game, or an error. */
+/**
+ * The game function's reply: the updated game, the status of a search for
+ * an opponent (null once the player has left the queue), or an error.
+ */
 export type GameResponse =
   | { game: OnlineGame }
+  | { seeking: SeekStatus | null }
   | { error: { code: GameErrorCode; message: string } };
 
 /** Letters and digits used in invite codes (no 0/O or 1/I/L, which are easy to misread). */

@@ -59,6 +59,10 @@ export interface GameStore {
   getMatch(id: string): Promise<OnlineMatch | null>;
   /** Marks a waiting game as aborted. Returns null if it is no longer waiting. */
   abort(id: string): Promise<OnlineGame | null>;
+  /** Records that `userId` is using the page of game `gameId` now (by the store's clock). */
+  touchActivity(gameId: string, userId: string): Promise<void>;
+  /** When `userId` was last reported active in game `gameId` (ISO time), or null if never. */
+  getActivity(gameId: string, userId: string): Promise<string | null>;
 }
 
 /** An expected failure, reported to the browser with an HTTP status and error code. */

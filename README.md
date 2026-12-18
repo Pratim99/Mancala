@@ -36,6 +36,8 @@ Other scripts:
 | `npm run preview` | Serve the built `dist/` folder locally |
 | `npm test` | Run the Vitest suite (about 5 seconds) |
 | `npm run typecheck` | Run the TypeScript compiler in strict mode, no output |
+| `npm run test:e2e:matchmaking` | Two browsers find each other with **Find opponent** (same setup as `test:e2e`) |
+| `npm run test:e2e:abandon` | A player walks away from a ranked match and loses it, in real time (about 2.5 minutes) |
 | `npm run build:functions` | Bundle the online server function for Supabase |
 | `npm run test:e2e` | Two-browser online test (needs the local Supabase stack and `npm run dev`) |
 
@@ -143,6 +145,38 @@ game's first name, Five Wells; the rules are the same).
 - Online play only appears when the site was built with a backend configured (see
   [Online play: setup](#online-play-setup)); without it the rest of the game works as before.
 
+#### Finding an opponent (matchmaking)
+
+Instead of sending an invite, pick a **Game type** in the lobby and press **Find opponent**.
+The card shows how long you have been looking and, for ranked, which ratings it accepts
+right now; **Cancel search** stops it. As soon as someone else is looking for the same type
+of game, you are both taken straight into it, with colours drawn at random (in a ranked
+match, for game 1; they swap every game as usual).
+
+- **Ranked** pairs you by Elo rating, the way chess sites do: at first only with someone
+  within **100 points** of you, widening by **50 points every 5 seconds**, and after a
+  **minute** with anyone looking for a ranked match. Both players must be inside each
+  other's range, and the closest rating is preferred.
+- **Casual** pairs whoever has waited longest, whatever their rating.
+- You cannot be paired with yourself (not even from a second device), cannot look for a
+  ranked match while one of yours is still being played, and cannot look for any game
+  once you have **3 games in progress**.
+- Close the tab or lose your connection and you leave the queue, so nobody is paired with
+  a player who has gone.
+
+#### Leaving a game
+
+A player who stops using the page during **their own turn** for **2 minutes** (no mouse,
+touch, key, wheel or scrolling, or the tab closed) is counted as having left. Their opponent's
+browser then ends the game for them, so nobody has to watch a whole clock run down:
+
+- **Casual:** the player who left loses the game.
+- **Ranked:** the player who left forfeits the **whole match**, and the ratings change for the
+  match as usual, so the Elo goes to the player who stayed.
+- Waiting during your opponent's turn never counts, and phones count taps and scrolling.
+- After 90 idle seconds in your turn the card warns you: *Still there? Move the mouse or tap
+  the board.*
+
 ## Project structure
 
 ```
@@ -161,9 +195,12 @@ sown/
 │   │   ├── service.ts      Create / join / move / resign / cancel, checked by the rules engine and the clock
 │   │   ├── match.ts        What a finished ranked game does to its match: score, next game, result
 │   │   ├── timeout.ts      Ending a game whose clock ran out
+│   │   ├── matchmaking.ts  Find opponent: join / check in / pair / cancel, abuse guards (QueueStore interface)
+│   │   ├── abandon.ts      Leaving a game: activity reports, and ending a game whose mover left
 │   │   ├── handler.ts      HTTP layer: CORS, sign-in check, request parsing, rate limits, error codes
 │   │   ├── rateLimit.ts    Per-account request limits (general, new games, join attempts)
 │   │   ├── supabaseStore.ts  GameStore over the Supabase database
+│   │   ├── supabaseQueue.ts  QueueStore over the Supabase database (atomic SQL functions)
 │   │   └── supabaseRateLimiter.ts  Rate-limit counters in the database (one atomic upsert)
 │   └── functions/
 │       └── game.ts         Edge Function entry point (wires the handler to Supabase)
@@ -183,6 +220,8 @@ sown/
 │   │   ├── match.ts        Shared: best-of-5 rules (colours, points, when a match is decided)
 │   │   ├── rating.ts       Shared: Elo rules (match score by margin, K-factors, floor, provisional "?")
 │   │   ├── turnClock.ts    Shared: the chess clocks (15+10 casual, 10+5 ranked), time left, timeouts
+│   │   ├── matchmaking.ts  Shared: who may be paired (widening Elo range, heartbeats, choice of opponent)
+│   │   ├── presence.ts     Shared: when an idle player counts as having left (2 minutes in their turn)
 │   │   ├── backend.ts      OnlineBackend: accounts, profiles, leaderboard, requests, live updates
 │   │   ├── turnstile.ts    Cloudflare Turnstile: loads the script, runs the "are you human?" check
 │   │   ├── authRedirect.ts Reads what an account email's link (password reset, confirm email) brought back
@@ -206,6 +245,8 @@ sown/
 │   │   ├── dom.ts          Small typed DOM and SVG helpers
 │   │   ├── online/         The online cards
 │   │   │   ├── OnlineCoordinator.ts  Sign-in, lobby, live game, ordered move sending
+│   │   │   ├── Matchmaker.ts   Find opponent in the browser: check-ins, queue channel, timer, cancel
+│   │   │   ├── ActivityWatcher.ts  Notices mouse, touch and keys; reports activity in the game on screen
 │   │   │   └── OnlineView.ts   Sign-in form, lobby, game card, leaderboard (DOM only)
 │   │   └── board/          The board, in two interchangeable renderers
 │   │       ├── types.ts        BoardRenderer interface, OverlaySpec, handler types
@@ -248,6 +289,11 @@ sown/
     │   ├── googleSignIn.test.ts   When a signed-in account still has to choose a username
     │   ├── memoryStore.ts      In-memory GameStore used by the unit tests
     │   ├── memoryRateLimiter.ts  In-memory RateLimiter with a controllable clock
+    │   ├── memoryQueue.ts      In-memory QueueStore that creates games in a MemoryStore
+    │   ├── matchmaking.test.ts  Pairing rules, seek / cancel flows and the handler, in memory
+    │   ├── matchmaking.integration.test.ts  Matchmaking on the real stack: ranges, races, privacy
+    │   ├── abandon.test.ts     Leaving a game: idle rules, own turn only, casual loss, ranked forfeit
+    │   ├── abandon.integration.test.ts  Leaving a game on the real stack: claims, rating, private activity
     │   ├── supabase.integration.test.ts  Full online game against a real Supabase stack
     │   ├── security.integration.test.ts  Private invite codes, deleted accounts, bad ids
     │   ├── turnClock.integration.test.ts  Clocks charged and enforced by the real database
@@ -261,7 +307,9 @@ sown/
     │   ├── online.e2e.mjs      Two browsers play a ranked match through the real UI
     │   ├── passwordReset.e2e.mjs  Forgot password, real email, new password, through the real UI
     │   ├── googleSignIn.e2e.mjs   Google button up to Google's door; a Google account picks its username
-    │   └── redirect.e2e.mjs       Old GitHub Pages links land on the new address, query and fragment kept
+    │   ├── redirect.e2e.mjs       Old GitHub Pages links land on the new address, query and fragment kept
+    │   ├── matchmaking.e2e.mjs    Browsers find each other with Find opponent, cancel, close mid-search
+    │   └── abandon.e2e.mjs        A player walks away from a ranked match and forfeits it, in real time
     ├── bench.test.ts       Optional match benchmark (BENCH=1)
     ├── ttbench.test.ts     Optional search-speed benchmark (BENCH=1)
     └── helpers.ts          Test helpers to build positions and play games
@@ -474,6 +522,43 @@ all in the same transaction. `rating.ts` holds the rules and constants; the SQL 
 the K-factors and floor, so change both together. Casual games are unrated. Resigning a game
 gives the opponent that game; conceding a match gives them the match.
 
+**Leaving a game.** While a seated player uses the page, `ActivityWatcher` sends an
+`active` request at most every 10 seconds, and the game function stores the time (by the
+database's clock) in `game_activity`, a table of its own so the reports are not broadcast to
+both players like changes to `games` are. A player to move counts as gone once the later of
+their turn's start and their last report is more than 2 minutes and 15 seconds old (the extra
+15 seconds covers the gap between reports and network delay, so nobody is counted as gone
+sooner than 2 minutes after last touching the page; `src/online/presence.ts`). Once a turn has
+run that long, the opponent's browser sends `abandon` every 10 seconds; the server checks the
+stored activity, refuses while the player is still there, and otherwise ends the game with
+the reason `abandon`. In a ranked match it passes the leaver as the player conceding the
+match, so `commit_game_change` ends and rates the whole match in the same transaction.
+Browsers cannot read or write `game_activity`.
+
+**Matchmaking.** A player who presses *Find opponent* gets a row in the `match_queue` table
+(one row per account, so one place each): game type, rating when they started, when they
+started and when they last checked in. Their browser sends `seek` every 5 seconds; each one
+refreshes `seen_at` (the heartbeat) and runs a pairing attempt in the game function
+(`server/game/matchmaking.ts`). The rules of who fits whom are pure functions shared with
+the browser (`src/online/matchmaking.ts`): the ranked range starts at 100 points and widens
+by 50 every 5 seconds, anyone after 60 seconds; both players must be inside each other's
+range; the closest rating wins, then the longest wait. Casual is first come, first served.
+Players not heard from for 15 seconds are skipped and start a fresh wait when they return.
+
+Pairing is one SQL function, `pair_from_queue`: it locks both queue rows (in a fixed order,
+so it cannot deadlock), checks both players are still waiting, creates the game already
+active (and for ranked its match, player A being whoever waited longer, with the colours the
+server drew), removes the caller's row and marks the other row with the game. Two requests
+racing for the same player cannot both win, and a lost race just waits for the next check-in.
+The caller gets the game in the reply. The other player hears at once: a trigger broadcasts
+`matched` on their private Realtime channel `queue:<account id>` (only that account may
+listen), and their browser's next `seek` collects the game. A cancel that arrives just after a
+pairing returns the game, so nobody is left in a game they think they cancelled. Closing the
+tab sends a `keepalive` cancel. Browsers cannot read or write the queue or call its functions.
+Abandoned rows are deleted as others join, and the table never holds more than one row per
+account. Everything runs on demand inside requests, so it needs no scheduled jobs and works
+on Supabase's free plan.
+
 **In the browser.** `OnlineCoordinator` owns the session and the current game; the
 `GameController` just shows the moves it is given. Your own move is drawn at once and sent
 in the background (in order, so a sow never overtakes its placement). Opponent moves that
@@ -555,12 +640,13 @@ modified browser cannot switch them off.
    | Any request | 120 per minute |
    | New games | 20 per 10 minutes |
    | Join attempts (each tries an invite code) | 30 per 10 minutes |
+   | Matchmaking (looking for an opponent, or cancelling) | 30 per minute |
 
    A person playing at full speed uses a small part of this (a turn is two requests). Over
    a limit, the function answers HTTP 429 with a plain message and `Retry-After`. Counters
    live in the `rate_limits` table, one row per account and budget, updated by one atomic
    upsert in the `hit_rate_limit` SQL function, so every copy of the function agrees and
-   the table never grows past (accounts x 3) rows. Browsers cannot read the table or call
+   the table never grows past (accounts x 4) rows. Browsers cannot read the table or call
    the function. Malformed requests count too.
 
 Supabase Auth adds its own per-IP limits on sign-ups, sign-ins and emails.
@@ -738,5 +824,5 @@ This is a playtesting build. Ideas for later:
 - Export the 3D board model (STL/3MF) as a starting point for the printable board
 - Saving and loading games, or sharing a position as text
 - A stronger AI (Monte Carlo tree search or a learned evaluation)
-- Online: matchmaking (play a random opponent of similar rating) and spectating
+- Online: spectating
 - Online: sign in with GitHub or Apple

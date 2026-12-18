@@ -1,6 +1,7 @@
 /**
  * Runs online play in the browser: signs the player in, opens the lobby,
- * creates and joins games (casual or ranked), follows the current game live
+ * creates and joins games (casual or ranked), finds opponents through
+ * matchmaking (see Matchmaker), follows the current game live
  * (and, in a ranked match, its score and next game), runs both players'
  * clocks, and sends the local player's moves to the server in order.
  *
@@ -35,6 +36,9 @@ import { Captcha, loadTurnstile } from '../../online/turnstile';
 import { readSaved, writeSaved } from '../storage';
 import { OnlineView, describeEnd, type MatchModel, type OnlineActions } from './OnlineView';
 import { timeLeft, turnTimedOut } from '../../online/turnClock';
+import { Matchmaker } from './Matchmaker';
+import { ActivityWatcher } from './ActivityWatcher';
+import { IDLE_LIMIT_MS, IDLE_WARNING_MS, mayHaveLeft } from '../../online/presence';
 
 /** The local player's place in the online game on the board. */
 export interface OnlineSeat {
@@ -87,6 +91,12 @@ export class OnlineCoordinator implements OnlineActions {
   private clockTimer: ReturnType<typeof setInterval> | null = null;
   /** When we last asked the server to end the game on time (ms), so we ask at most every few seconds. */
   private lastTimeoutClaim = 0;
+  /** When we last asked the server to end the game because the opponent left (ms). */
+  private lastAbandonClaim = 0;
+  /** True while the "are you still there?" warning is showing. */
+  private idleWarning = false;
+  /** Reports the local player's activity in the game on screen (see presence.ts), once connected. */
+  private activity: ActivityWatcher | null = null;
   private stopWatching: (() => void) | null = null;
   /** Cache of profiles by account id (names and ratings). */
   private readonly profiles = new Map<string, Profile>();
@@ -94,6 +104,8 @@ export class OnlineCoordinator implements OnlineActions {
   private sendQueue: Promise<void> = Promise.resolve();
   /** The human check on the sign-in form, while that form is shown. */
   private captcha: Captcha | null = null;
+  /** The search for an opponent ("Find opponent"), created once connected. */
+  private matchmaker: Matchmaker | null = null;
   /** The project's other sign-in methods, read once after connecting. */
   private providers: AuthProviders = { google: false };
 
@@ -125,6 +137,7 @@ export class OnlineCoordinator implements OnlineActions {
   /** Online mode was left: stop following the game. The board is reset by the controller. */
   deactivate(): void {
     this.active = false;
+    this.matchmaker?.abandon();
     this.dropCaptcha();
     this.closeGame();
   }
@@ -133,6 +146,17 @@ export class OnlineCoordinator implements OnlineActions {
   private connect(): Promise<OnlineBackend> {
     this.connecting ??= createSupabaseBackend(this.config).then(async (backend) => {
       this.backend = backend;
+      this.activity = new ActivityWatcher((gameId) => {
+        backend.send({ action: 'active', gameId }).catch(() => { /* the next report will try again */ });
+      });
+      this.matchmaker = new Matchmaker(backend, {
+        onStatus: (model) => this.view.updateSearch(model),
+        onGame: (game) => void this.openGame(game),
+        onError: (err) => {
+          this.fail(err);
+          void this.showLobby();
+        },
+      });
       this.providers = await backend.providers();
       backend.onAuthChange((user) => {
         if (this.active) void this.enter(user);
@@ -146,6 +170,8 @@ export class OnlineCoordinator implements OnlineActions {
   private async enter(user: AuthUser | null): Promise<void> {
     void this.refreshLeaderboard();
     this.dropCaptcha();
+    // A search belongs to the account that started it.
+    this.matchmaker?.abandon();
     this.showLinkError();
     if (!user) {
       this.closeGame();
@@ -210,6 +236,7 @@ export class OnlineCoordinator implements OnlineActions {
 
   /** Signs out; the auth listener shows the sign-in form. */
   signOut(): void {
+    this.matchmaker?.abandon();
     this.closeGame();
     saveCurrentGame(null);
     this.backend!.signOut().catch((err) => this.fail(err));
@@ -278,6 +305,32 @@ export class OnlineCoordinator implements OnlineActions {
   createGame(side: Player, mode: GameMode): void {
     const busy = mode === 'ranked' ? 'Creating a ranked match…' : 'Creating a game…';
     void this.request({ action: 'create', side, mode }, busy).then((g) => g && this.openGame(g));
+  }
+
+  /** Starts looking for an opponent for `mode` and shows the search. */
+  findOpponent(mode: GameMode): void {
+    if (!this.matchmaker) return;
+    this.view.setMessage(null);
+    this.view.showSearch({ mode, rating: null, waitedMs: 0, range: null });
+    this.matchmaker.start(mode);
+  }
+
+  /** Cancels the search; if a pairing got there first, opens that game instead. */
+  cancelSearch(): void {
+    if (!this.matchmaker) return;
+    this.view.setMessage('Cancelling…');
+    this.matchmaker.cancel().then(async (game) => {
+      if (!game) {
+        this.view.setMessage(null);
+        await this.showLobby();
+        return;
+      }
+      await this.openGame(game);
+      this.view.setMessage('An opponent was found just before you cancelled.');
+    }, (err) => {
+      this.fail(err);
+      void this.showLobby();
+    });
   }
 
   /** Joins a game by invite code (or rejoins one you are already in). */
@@ -381,6 +434,8 @@ export class OnlineCoordinator implements OnlineActions {
     this.stopWatching = null;
     if (this.clockTimer !== null) clearInterval(this.clockTimer);
     this.clockTimer = null;
+    this.activity?.follow(null);
+    this.clearIdleWarning();
     this.game = null;
     this.match = null;
   }
@@ -418,6 +473,8 @@ export class OnlineCoordinator implements OnlineActions {
     const backend = this.backend;
     if (!game || !backend || game.status !== 'active') {
       this.view.showClock(null);
+      this.activity?.follow(null);
+      this.clearIdleWarning();
       return;
     }
     const now = Date.now();
@@ -426,10 +483,48 @@ export class OnlineCoordinator implements OnlineActions {
       toMove: game.to_move,
       yours: game.to_move === this.side(),
     });
-    if (this.side() === null || !turnTimedOut(game, now) || now - this.lastTimeoutClaim < 5000) return;
+    const side = this.side();
+    if (side === null) return;
+    this.activity?.follow(game.id);
+    this.checkPresence(game, side, now);
+    if (!turnTimedOut(game, now) || now - this.lastTimeoutClaim < 5000) return;
     this.lastTimeoutClaim = now;
     // Quiet on failure: the server may see a slightly different clock, and we try again shortly.
     backend.send({ action: 'timeout', gameId: game.id }).then((g) => this.applyGame(g), () => {});
+  }
+
+  /**
+   * Players who leave (see presence.ts). On your own turn: warns you once you
+   * have not touched the page for a while. On your opponent's turn: once it
+   * has run long enough that they may have left, asks the server every few
+   * seconds to end the game in your favour; the server checks their activity
+   * and refuses while they are still there.
+   */
+  private checkPresence(game: OnlineGame, side: Player, now: number): void {
+    if (game.to_move === side) {
+      const idle = now - Math.max(Date.parse(game.turn_started_at), this.activity?.lastActiveAt ?? now);
+      if (idle >= IDLE_WARNING_MS) {
+        const left = Math.max(0, Math.ceil((IDLE_LIMIT_MS - idle) / 1000));
+        this.idleWarning = true;
+        this.view.setMessage(`Still there? Move the mouse or tap the board. In ${left} s you will be counted as having left`
+          + (game.mode === 'ranked' ? ' and lose the match.' : ' and lose the game.'), 'error');
+      } else {
+        this.clearIdleWarning();
+      }
+      return;
+    }
+    this.clearIdleWarning();
+    if (!mayHaveLeft(game, now) || now - this.lastAbandonClaim < 10_000 || !this.backend) return;
+    this.lastAbandonClaim = now;
+    // Quiet on refusal: the opponent is still there, and we ask again shortly.
+    this.backend.send({ action: 'abandon', gameId: game.id }).then((g) => this.applyGame(g), () => {});
+  }
+
+  /** Hides the "are you still there?" warning if it is showing. */
+  private clearIdleWarning(): void {
+    if (!this.idleWarning) return;
+    this.idleWarning = false;
+    this.view.setMessage(null);
   }
 
   /**
@@ -459,7 +554,8 @@ export class OnlineCoordinator implements OnlineActions {
 
     if (justEnded) {
       // The rules engine knows nothing of resignations or turn clocks, so announce those here.
-      if (next.result?.reason === 'resign' || next.result?.reason === 'timeout') {
+      const reason = next.result?.reason;
+      if (next.result && (reason === 'resign' || reason === 'timeout' || reason === 'abandon')) {
         const players = this.players();
         this.board.showResult(next.result.winner === this.side() ? 'You win' : `${PLAYER_NAMES[next.result.winner ?? 0]} wins`,
           describeEnd(next, this.side(), players));

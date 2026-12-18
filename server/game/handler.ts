@@ -8,10 +8,14 @@ import { parseMove, type GameErrorCode, type GameRequest, type GameResponse } fr
 import { RATE_LIMITS, checkRateLimits, type RateBucket, type RateLimiter } from './rateLimit';
 import { ServiceError, cancelGame, createGame, joinGame, playMove, resign, secureRandom, type GameStore } from './service';
 import { claimTimeout } from './timeout';
+import { claimAbandon, reportActivity } from './abandon';
+import { seek, unseek, type QueueStore } from './matchmaking';
 
 /** What the handler needs from its environment. */
 export interface HandlerDeps {
   store: GameStore;
+  /** The matchmaking queue. */
+  queue: QueueStore;
   /** Returns the account id for a bearer token, or null if it is not a valid signed-in session. */
   authenticate(token: string): Promise<string | null>;
   /** Counts each signed-in account's requests and refuses bursts. */
@@ -48,6 +52,7 @@ const LIMIT_MESSAGES: Record<RateBucket, string> = {
   request: 'Too many requests. Please wait a minute and try again.',
   create: 'You have started a lot of games recently. Please wait a few minutes.',
   join: 'Too many join attempts. Please wait a few minutes.',
+  seek: 'Too many matchmaking requests. Please wait a minute and try again.',
 };
 
 /** Builds a JSON response with CORS headers (plus any `extra` headers). */
@@ -94,14 +99,20 @@ export function parseRequest(body: unknown): GameRequest | null {
       return b.match ? { action: 'resign', gameId: b.gameId, match: true } : { action: 'resign', gameId: b.gameId };
     case 'cancel':
     case 'timeout':
+    case 'active':
+    case 'abandon':
       return isId(b.gameId) ? { action: b.action, gameId: b.gameId } : null;
+    case 'seek':
+      return b.mode === 'casual' || b.mode === 'ranked' ? { action: 'seek', mode: b.mode } : null;
+    case 'unseek':
+      return { action: 'unseek' };
     default:
       return null;
   }
 }
 
-/** Runs a validated request for `userId` against the service. */
-function dispatch(store: GameStore, userId: string, req: GameRequest) {
+/** Runs a validated game request for `userId` against the service; returns the updated game. */
+function dispatchGame(store: GameStore, userId: string, req: Exclude<GameRequest, { action: 'seek' | 'unseek' }>) {
   switch (req.action) {
     case 'create': return createGame(store, userId, req.side, secureRandom, req.mode);
     case 'join': return joinGame(store, userId, req.code);
@@ -109,7 +120,16 @@ function dispatch(store: GameStore, userId: string, req: GameRequest) {
     case 'resign': return resign(store, userId, req.gameId, req.match ?? false);
     case 'cancel': return cancelGame(store, userId, req.gameId);
     case 'timeout': return claimTimeout(store, userId, req.gameId);
+    case 'active': return reportActivity(store, userId, req.gameId);
+    case 'abandon': return claimAbandon(store, userId, req.gameId);
   }
+}
+
+/** Runs a validated request for `userId` and returns the reply body: a game, or a matchmaking status. */
+async function dispatch(deps: HandlerDeps, userId: string, req: GameRequest): Promise<GameResponse> {
+  if (req.action === 'seek') return seek(deps.store, deps.queue, userId, req.mode);
+  if (req.action === 'unseek') return unseek(deps.store, deps.queue, userId);
+  return { game: await dispatchGame(deps.store, userId, req) };
 }
 
 /** Handles one HTTP request to the game function. */
@@ -145,7 +165,7 @@ export async function handleRequest(request: Request, deps: HandlerDeps): Promis
   if (!req) return fail('bad_request', problem ?? 'Malformed request.');
 
   try {
-    return json({ game: await dispatch(deps.store, userId, req) });
+    return json(await dispatch(deps, userId, req));
   } catch (err) {
     if (err instanceof ServiceError) return fail(err.code, err.message);
     return crash(err);
