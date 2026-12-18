@@ -183,6 +183,13 @@ describe.skipIf(!url || !anonKey || !serviceKey)('ranked matches on Supabase', (
       { player: hugoId, opponent: ginaId, rating_before: 1200, rating_after: 1200 + expected[1] },
     ]));
 
+    // The Leaderboards tab's reads: recent rating changes, the wins board, and
+    // a rank count that includes Gina (listed: 13 rated matches) when counting from just below her rating.
+    const recent = await gina.ratingChangesSince(new Date(Date.now() - 3_600_000), 1000);
+    expect(recent.map((r) => r.player)).toEqual(expect.arrayContaining([ginaId, hugoId]));
+    expect((await gina.leaderboard(1000, 'wins')).map((p) => p.id)).toContain(ginaId);
+    expect(await gina.playersRatedAbove(g.rating - 1)).toBeGreaterThanOrEqual(1);
+
     // A player near the floor who is swept stops at it.
     const ivy = await newPlayer('ivy');
     const jon = await newPlayer('jon');

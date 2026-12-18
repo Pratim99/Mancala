@@ -478,8 +478,16 @@ export class GameController implements OnlineBoard {
     this.panel.setAccount(name, rating);
   }
 
-  /** The header's account button: switches to Online and brings the sign-in / lobby card into view. */
-  private openAccount(): void {
+  /** The top bar's page tabs go in this slot (see TabBar). */
+  get navSlot(): HTMLElement {
+    return this.panel.navSlot;
+  }
+
+  /**
+   * The header's account button (and the Leaderboards tab's "Sign in to play
+   * ranked"): switches to Online and brings the sign-in / lobby card into view.
+   */
+  openAccount(): void {
     if (this.settings.mode !== 'online') this.changeSettings({ ...this.settings, mode: 'online' });
     this.panel.onlineHost.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }

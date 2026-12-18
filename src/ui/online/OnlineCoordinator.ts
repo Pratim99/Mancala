@@ -27,7 +27,7 @@
  */
 import { PLAYER_NAMES, type Move, type Player } from '../../core';
 import { withoutAuthParams } from '../../online/authRedirect';
-import { OnlineError, createSupabaseBackend, type AuthProviders, type AuthUser, type OnlineBackend } from '../../online/backend';
+import { OnlineError, loadBackend, type AuthProviders, type AuthUser, type OnlineBackend } from '../../online/backend';
 import type { OnlineConfig } from '../../online/config';
 import { roleOf, type GameMode, type OnlineMatch } from '../../online/match';
 import { isNewer, normalizeCode, sideOf, type GameRequest, type OnlineGame, type Profile } from '../../online/protocol';
@@ -144,7 +144,7 @@ export class OnlineCoordinator implements OnlineActions {
 
   /** Loads supabase-js and restores any saved session, once. */
   private connect(): Promise<OnlineBackend> {
-    this.connecting ??= createSupabaseBackend(this.config).then(async (backend) => {
+    this.connecting ??= loadBackend(this.config).then(async (backend) => {
       this.backend = backend;
       this.activity = new ActivityWatcher((gameId) => {
         backend.send({ action: 'active', gameId }).catch(() => { /* the next report will try again */ });
