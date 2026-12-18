@@ -111,6 +111,8 @@ export class Panel {
   private readonly localButtons: HTMLElement;
   /** Header button showing who is signed in ("Sign in to play online" when nobody is); null without online play. */
   private readonly accountBtn: HTMLButtonElement | null;
+  /** Empty slot in the top bar, between the wordmark and the account button, for the page tabs (see TabBar). */
+  readonly navSlot: HTMLElement;
   /** Empty container the online coordinator fills with its card (hidden outside online mode). */
   readonly onlineHost: HTMLElement;
   /** Empty container the online coordinator fills with the leaderboard (hidden outside online mode). */
@@ -134,11 +136,13 @@ export class Panel {
     this.accountBtn = onlineAvailable ? htmlEl('button', { type: 'button', class: 'btn-ghost' }) : null;
     this.accountBtn?.addEventListener('click', () => this.handlers.onAccount());
     this.setAccount(null);
+    this.navSlot = htmlEl('div', { class: 'flex min-w-0 flex-1 justify-center empty:hidden' });
     header.append(
       htmlEl('div', { class: 'flex min-w-0 items-center gap-4' }, [
         htmlEl('h1', { class: 'm-0 flex' }, [createWordmark()]),
         htmlEl('p', { class: 'hidden truncate border-l border-line pl-4 text-sm text-ink-faint sm:block' }, [GAME_TAGLINE]),
       ]),
+      this.navSlot,
       ...(this.accountBtn ? [this.accountBtn] : []),
     );
 
@@ -346,9 +350,12 @@ export class Panel {
     clearChildren(btn);
     btn.append(icon(ICON_USER));
     if (name === null) {
-      btn.append('Sign in to play online');
+      // Phones show the short label so the top bar fits beside the page tabs.
+      btn.append(htmlEl('span', { class: 'max-sm:hidden' }, ['Sign in to play online']), htmlEl('span', { class: 'sm:hidden' }, ['Sign in']));
       btn.title = 'Create an account or sign in to play people online and join the leaderboard';
+      btn.setAttribute('aria-label', 'Sign in to play online');
     } else {
+      btn.removeAttribute('aria-label');
       btn.append(htmlEl('span', { class: 'text-ink' }, [name]));
       if (rating !== undefined) {
         btn.append(htmlEl('span', { class: 'rounded-full bg-gold/15 px-1.5 text-xs font-medium tabular-nums text-gold' }, [rating]));

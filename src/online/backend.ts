@@ -12,6 +12,7 @@ import type { OnlineConfig } from './config';
 import type { GameMode, OnlineMatch } from './match';
 import type { SeekStatus } from './matchmaking';
 import type { GameErrorCode, GameRequest, GameResponse, OnlineGame, Profile } from './protocol';
+import type { PlayerStats, RatingChange } from './leaderboards';
 import { LEADERBOARD_MIN_MATCHES } from './rating';
 
 /** The reply to a matchmaking request: the game once paired, or the search's status (null: not searching). */
@@ -107,8 +108,22 @@ export interface OnlineBackend {
   profiles(ids: string[]): Promise<Profile[]>;
   /** Changes the signed-in player's username. */
   rename(username: string): Promise<void>;
-  /** The highest-rated players who have finished at least one game. */
-  leaderboard(limit: number): Promise<Profile[]>;
+  /**
+   * The top players with at least LEADERBOARD_MIN_MATCHES rated matches,
+   * ordered by rating (default) or by matches won.
+   */
+  leaderboard(limit: number, order?: LeaderboardOrder): Promise<Profile[]>;
+  /**
+   * How many listed players (at least LEADERBOARD_MIN_MATCHES rated matches)
+   * are rated strictly higher than `rating`; a player's rank is this plus one.
+   */
+  playersRatedAbove(rating: number): Promise<number>;
+  /** Every rating change recorded since `since`, newest first, at most `limit` of them. */
+  ratingChangesSince(since: Date, limit: number): Promise<RatingChange[]>;
+  /** Stats (win streaks) of the given players; players with no rated match yet have no row. */
+  playerStats(ids: string[]): Promise<PlayerStats[]>;
+  /** The longest current ranked win streaks, longest first (players on a streak only). */
+  topStreaks(limit: number): Promise<PlayerStats[]>;
   /** The signed-in player's unfinished games, most recently active first. */
   myOpenGames(limit: number): Promise<OnlineGame[]>;
   /** Loads one game, or null. */
@@ -157,6 +172,9 @@ const AUTH_MESSAGES: Record<string, string> = {
   weak_password: 'That password is too weak. Please use at least 8 characters.',
 };
 
+/** The orders the leaderboard can be read in. */
+export type LeaderboardOrder = 'rating' | 'wins';
+
 /** Turns a Supabase auth error into an OnlineError with a friendly message. */
 export function authError(err: { message: string; code?: string } | null): void {
   if (!err) return;
@@ -171,7 +189,24 @@ function readError(err: { message: string } | null): void {
   if (err) throw new OnlineError('network', `Could not reach the server (${err.message}).`);
 }
 
-/** Creates the Supabase-backed OnlineBackend (loads supabase-js on first use). */
+/** The one backend of this page, once loadBackend has been called. */
+let shared: Promise<OnlineBackend> | null = null;
+
+/**
+ * The page's OnlineBackend, created on first call and shared after that.
+ * Online play and the Leaderboards tab both use it, so the page holds one
+ * Supabase client (two would fight over the saved session). A failed load
+ * is forgotten, so the next call tries again.
+ */
+export function loadBackend(config: OnlineConfig): Promise<OnlineBackend> {
+  shared ??= createSupabaseBackend(config).catch((err: unknown) => {
+    shared = null;
+    throw err;
+  });
+  return shared;
+}
+
+/** Creates the Supabase-backed OnlineBackend (loads supabase-js on first use). Prefer loadBackend. */
 export async function createSupabaseBackend(config: OnlineConfig): Promise<OnlineBackend> {
   // Read the email-link result before supabase-js consumes the address.
   const redirect = typeof location === 'undefined' ? null : readAuthRedirect(location.href);
@@ -190,6 +225,9 @@ export async function createSupabaseBackend(config: OnlineConfig): Promise<Onlin
  */
 const GAME_COLUMNS = 'id, status, dark, light, created_by, moves, move_count, to_move, turn_started_at, mode, clock_ms, increment_ms, '
   + 'match_id, match_game, next_game, result, rating_delta, created_at, updated_at';
+
+/** The player_stats columns the browser reads. */
+const STATS_COLUMNS = 'player_id, current_streak, best_streak';
 
 /** OnlineBackend over a Supabase project (auth, PostgREST, Edge Function, Realtime). */
 class SupabaseBackend implements OnlineBackend {
@@ -348,12 +386,52 @@ class SupabaseBackend implements OnlineBackend {
     readError(error);
   }
 
-  /** Reads the top of the leaderboard: players with at least LEADERBOARD_MIN_MATCHES rated matches. */
-  async leaderboard(limit: number): Promise<Profile[]> {
+  /**
+   * Reads the top of the leaderboard: players with at least
+   * LEADERBOARD_MIN_MATCHES rated matches, by rating or by wins. Ties are
+   * broken by the other measure, then by name, so the order is stable.
+   */
+  async leaderboard(limit: number, order: LeaderboardOrder = 'rating'): Promise<Profile[]> {
+    const other = order === 'rating' ? 'wins' : 'rating';
     const { data, error } = await this.client.from('profiles').select('*')
-      .gte('games_played', LEADERBOARD_MIN_MATCHES).order('rating', { ascending: false }).limit(limit);
+      .gte('games_played', LEADERBOARD_MIN_MATCHES)
+      .order(order, { ascending: false }).order(other, { ascending: false }).order('username')
+      .limit(limit);
     readError(error);
     return (data ?? []) as Profile[];
+  }
+
+  /** Counts listed players rated above `rating` (a count-only request; no rows are sent). */
+  async playersRatedAbove(rating: number): Promise<number> {
+    const { count, error } = await this.client.from('profiles').select('id', { count: 'exact', head: true })
+      .gte('games_played', LEADERBOARD_MIN_MATCHES).gt('rating', rating);
+    readError(error);
+    return count ?? 0;
+  }
+
+  /** Reads rating_history rows newer than `since` (the table is public; see the rating overhaul migration). */
+  async ratingChangesSince(since: Date, limit: number): Promise<RatingChange[]> {
+    const { data, error } = await this.client.from('rating_history')
+      .select('player, rating_before, rating_after, created_at')
+      .gte('created_at', since.toISOString()).order('created_at', { ascending: false }).limit(limit);
+    readError(error);
+    return (data ?? []) as RatingChange[];
+  }
+
+  /** Reads player_stats rows by player id (public; see the player stats migration). */
+  async playerStats(ids: string[]): Promise<PlayerStats[]> {
+    if (ids.length === 0) return [];
+    const { data, error } = await this.client.from('player_stats').select(STATS_COLUMNS).in('player_id', ids);
+    readError(error);
+    return (data ?? []) as PlayerStats[];
+  }
+
+  /** Reads the longest current streaks; ties go to the longer best streak. */
+  async topStreaks(limit: number): Promise<PlayerStats[]> {
+    const { data, error } = await this.client.from('player_stats').select(STATS_COLUMNS).gt('current_streak', 0)
+      .order('current_streak', { ascending: false }).order('best_streak', { ascending: false }).limit(limit);
+    readError(error);
+    return (data ?? []) as PlayerStats[];
   }
 
   /** Reads the caller's waiting and active games. */
