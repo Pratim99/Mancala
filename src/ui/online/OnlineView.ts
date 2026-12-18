@@ -12,6 +12,7 @@ import { USERNAME_PATTERN, type OnlineGame, type Profile } from '../../online/pr
 import { LEADERBOARD_MIN_MATCHES, PROVISIONAL_MATCHES, formatRating, isProvisional } from '../../online/rating';
 import { TIME_CONTROLS, describeTimeControl, formatClock } from '../../online/turnClock';
 import type { CaptchaStatus } from '../../online/turnstile';
+import { flairBadge, titleLine } from '../cosmetics/badges';
 import { clearChildren, htmlEl } from '../dom';
 import type { RecentItem, RematchState } from './history';
 
@@ -364,8 +365,12 @@ export class OnlineView {
   /** Shows the lobby: your profile, start or join a game, and your unfinished games. */
   showLobby(model: LobbyModel): void {
     const p = model.profile;
+    const title = titleLine(p?.title);
     const who = htmlEl('div', { class: 'flex items-baseline justify-between gap-2' }, [
-      htmlEl('span', { class: 'text-lg font-semibold text-ink' }, [p?.username ?? '…']),
+      htmlEl('span', { class: 'flex min-w-0 flex-col' }, [
+        htmlEl('span', { class: 'flex items-center gap-1.5 text-lg font-semibold text-ink' }, [p?.username ?? '…', ...present(flairBadge(p?.flair, 18))]),
+        ...present(title),
+      ]),
       htmlEl('span', { class: 'text-sm text-ink-dim tabular-nums' }, [p ? `Rating ${ratingOf(p)} · ${record(p)}` : '']),
     ]);
 
@@ -467,6 +472,7 @@ export class OnlineView {
         htmlEl('span', { class: 'flex items-center gap-1.5' }, [
           htmlEl('span', { class: `inline-block size-3 rounded-full bead-${p}` }),
           htmlEl('span', { class: side === p ? 'text-gold-hi' : 'text-ink' }, [side === p ? `${name} (you)` : name]),
+          ...present(flairBadge(profile?.flair, 14)),
         ]),
         htmlEl('span', { class: 'text-ink-faint tabular-nums' }, [
           profile ? `${PLAYER_NAMES[p]} · ${ratingOf(profile)}${delta !== null ? ` (${delta >= 0 ? '+' : ''}${delta})` : ''}` : PLAYER_NAMES[p],
@@ -864,4 +870,9 @@ function gameHeading(model: GameModel): HTMLElement {
     htmlEl('p', { class: line }, [`Ranked match${which} · ${describeTimeControl(TIME_CONTROLS.ranked)}`]),
     ...(match ? [htmlEl('p', { class: 'text-base font-semibold text-ink tabular-nums', 'data-score': '' }, [describeScore(match)])] : []),
   ]);
+}
+
+/** `el` as a one-item list, or an empty list when it is null (for optional children). */
+function present(el: HTMLElement | null): HTMLElement[] {
+  return el ? [el] : [];
 }
