@@ -88,6 +88,8 @@ export class MemoryStore implements GameStore {
     if (!g || g.status !== 'active' || g.move_count !== expected) return null;
     if (result && g.mode === 'ranked' && (!match || !g.match_id)) throw new Error(`ranked game ${id} ended without a match update`);
     if (move) {
+      // A first move during the break between games starts the mover's clock at once.
+      if (Date.parse(g.turn_started_at) > this.now()) g.turn_started_at = this.stamp();
       g.moves.push(move);
       g.move_count++;
       if (move.kind === 'sow') {
@@ -114,6 +116,7 @@ export class MemoryStore implements GameStore {
         code: '', status: 'active', mode: 'ranked', created_by: g.created_by,
         dark: update.next.dark, light: update.next.light, clock_ms: update.next.clock_ms, increment_ms: update.next.increment_ms,
         match_id: m.id, match_game: (g.match_game ?? 0) + 1,
+        turn_started_at: new Date(this.now() + update.next.start_delay_ms).toISOString(),
       });
       g.next_game = next.id;
       m.current_game = next.id;

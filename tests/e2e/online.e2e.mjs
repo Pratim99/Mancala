@@ -97,14 +97,16 @@ try {
   await alice.getByRole('heading', { name: 'You win' }).waitFor();
   await alice.getByRole('button', { name: 'View board' }).click();
   await alice.getByText(`alice_${tag} 1 – 0 bob_${tag}`).waitFor();
-  await alice.getByText('Game 2 of the match has started; you play Light. Your clock runs from now.').waitFor();
+  await alice.getByText("Game 2 of the match is ready; you play Light. Dark's clock starts 30 seconds after the last game ended, or at Dark's first move.").waitFor();
   await alice.getByText('Dark · 1200').waitFor();
   await alice.getByRole('button', { name: `alice_${tag} 1200` }).waitFor();
   await bob.getByRole('button', { name: 'Play game 2' }).click();
   await alice.getByRole('button', { name: 'Play game 2' }).click();
   await bob.getByText('Ranked match · game 2 of 5 · 10+5').waitFor();
-  await bob.getByText(/^Your turn · (10:00|9:\d\d) left$/).waitFor();
-  await alice.getByText(/^Dark's turn · (10:00|9:\d\d) left$/).waitFor();
+  // The break between games: Bob's clock waits for him (up to 30 s) and shows his full 10 minutes.
+  await bob.getByText(/^Your turn · your clock starts in 0:[0-3]\d or at your first move$/).waitFor();
+  await alice.getByText(/^Dark's turn · their clock starts in 0:[0-3]\d or at their first move$/).waitFor();
+  assert.equal(await bob.locator('[data-clock="Dark"]').textContent(), '10:00', 'the break takes nothing off the clock');
   assert.equal(await alice.locator('rect.hit.clickable').count(), 0, 'Alice is Light in game 2 and waits');
 
   // Alice concedes the match at 1–1: Bob wins it, and only now are ratings moved, once.

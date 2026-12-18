@@ -118,7 +118,9 @@ game's first name, Five Wells; the rules are the same).
     colours swapping every game (you choose your colour for game 1). A win scores 1, a
     draw ½. The match ends as soon as one player can't be caught (3–0 ends after three
     games); after five games, equal points is a drawn match. When a game ends, the next one
-    starts at once and the card offers **Play game N**. Ratings change once, at the end
+    is ready at once and the card offers **Play game N**. There is a 30-second break first:
+    Dark's clock only starts when it ends or when Dark makes a first move, whichever is
+    sooner, so nobody loses time reading the last result. Ratings change once, at the end
     of the match.
   - **Casual game · 15+10 · unrated**: a single game that doesn't touch ratings.
 - Moves appear on both screens live. Games are saved on the server, so you can close the
@@ -511,7 +513,9 @@ TypeScript (`server/game/match.ts`: new score, and either the next game with col
 swapped and fresh clocks, or the match result) and `commit_game_change` applies it in the
 same transaction as the final move, so a match can never be left between games. The
 finished game's `next_game` points at the new one, and its live update tells both
-browsers.
+browsers. The new game's `turn_started_at` is set `BETWEEN_GAMES_MS` (30 s,
+`src/online/match.ts`) in the future, so the clock (`timeLeft`) and the leave rule
+(`presence.ts`) both wait for the break; a first move during the break moves it to now.
 
 **Ratings.** Only ranked matches are rated. When a match is decided, the game function
 works out player A's score from the margin (`matchScore` in `src/online/rating.ts`) and

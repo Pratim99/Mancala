@@ -6,7 +6,7 @@
  */
 import { PLAYER_NAMES, type Player } from '../../core';
 import {
-  MATCH_GAMES, formatPoints, matchOutcome, otherRole, roleOnSide, type GameMode, type MatchRole, type OnlineMatch,
+  BETWEEN_GAMES_MS, MATCH_GAMES, formatPoints, matchOutcome, otherRole, roleOnSide, type GameMode, type MatchRole, type OnlineMatch,
 } from '../../online/match';
 import { USERNAME_PATTERN, type OnlineGame, type Profile } from '../../online/protocol';
 import { LEADERBOARD_MIN_MATCHES, PROVISIONAL_MATCHES, formatRating, isProvisional } from '../../online/rating';
@@ -82,6 +82,8 @@ export interface GameClocks {
   toMove: Player;
   /** True when it is the local player's turn. */
   yours: boolean;
+  /** Milliseconds until the running clock starts (the break between games of a match), or 0. */
+  startsInMs: number;
 }
 
 /** The ranked match a game belongs to, as shown in the card. */
@@ -483,7 +485,8 @@ export class OnlineView {
         const yourSide = match.role ? sideOfRole(match.match, next, match.role) : null;
         rows.push(
           htmlEl('p', { class: 'text-sm text-ink-dim' }, [
-            `Game ${next} of the match has started${yourSide === null ? '' : `; you play ${PLAYER_NAMES[yourSide]}`}. Your clock runs from now.`,
+            `Game ${next} of the match is ready${yourSide === null ? '' : `; you play ${PLAYER_NAMES[yourSide]}`}. `
+              + `${PLAYER_NAMES[0]}'s clock starts ${BETWEEN_GAMES_MS / 1000} seconds after the last game ended, or at ${PLAYER_NAMES[0]}'s first move.`,
           ]),
           htmlEl('div', { class: 'flex gap-2.5 [&>*]:flex-1' }, [
             this.button('Lobby', () => this.actions.backToLobby()),
@@ -516,6 +519,13 @@ export class OnlineView {
     });
     const ms = clocks.msLeft[clocks.toMove];
     const who = clocks.yours ? 'Your turn' : `${PLAYER_NAMES[clocks.toMove]}'s turn`;
+    if (clocks.startsInMs > 0) {
+      const whose = clocks.yours ? 'your' : 'their';
+      this.clock.textContent = `${who} · ${whose} clock starts in ${formatClock(clocks.startsInMs)} or at ${whose} first move`;
+      this.clock.classList.remove('text-gold-hi');
+      this.clock.classList.add('text-ink-dim');
+      return;
+    }
     this.clock.textContent = ms > 0 ? `${who} · ${formatClock(ms)} left` : `${who} · time is up`;
     this.clock.classList.toggle('text-gold-hi', ms < 60_000);
     this.clock.classList.toggle('text-ink-dim', ms >= 60_000);

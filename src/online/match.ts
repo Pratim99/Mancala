@@ -17,6 +17,14 @@ export type GameMode = 'casual' | 'ranked';
 export const MATCH_GAMES = 5;
 
 /**
+ * The break between two games of a match. The next game is created as soon
+ * as one ends, but the clock of its first player (Dark) only starts once
+ * this break is over or they make their first move, whichever comes first,
+ * so nobody loses time reading the result of the last game.
+ */
+export const BETWEEN_GAMES_MS = 30 * 1000;
+
+/**
  * Points are counted in half-points so they stay whole numbers: a game win
  * is worth 2, a drawn game 1 to each player.
  */
