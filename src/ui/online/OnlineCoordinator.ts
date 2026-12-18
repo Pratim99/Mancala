@@ -62,6 +62,11 @@ export interface OnlineBoard {
   showResult(title: string, detail: string): void;
   /** Shows who is signed in (null when nobody is), with their rating once known (formatted, e.g. "1216?"). */
   showAccount(name: string | null, rating?: string): void;
+  /**
+   * The signed-in account changed, or one of its online games ended: the
+   * player's rewards may have changed (see ui/cosmetics/Rewards).
+   */
+  rewardsMayHaveChanged(backend: OnlineBackend): void;
 }
 
 /** Saved-preference name remembering the game on screen, so a reload returns to it (see ../storage). */
@@ -169,6 +174,7 @@ export class OnlineCoordinator implements OnlineActions {
   /** Shows the right screen for `user`: sign-in, an invited or remembered game, or the lobby. */
   private async enter(user: AuthUser | null): Promise<void> {
     void this.refreshLeaderboard();
+    if (this.backend) this.board.rewardsMayHaveChanged(this.backend);
     this.dropCaptcha();
     // A search belongs to the account that started it.
     this.matchmaker?.abandon();
@@ -562,7 +568,20 @@ export class OnlineCoordinator implements OnlineActions {
       }
       void this.refreshLeaderboard();
       void this.refreshAccount();
+      if (this.backend) this.board.rewardsMayHaveChanged(this.backend);
     }
+  }
+
+  /**
+   * The signed-in player equipped another flair or title (on the Rewards
+   * tab): reloads their profile and redraws the lobby or game card with it.
+   */
+  async profileChanged(): Promise<void> {
+    const me = this.backend?.user();
+    if (!me || !this.active) return;
+    await this.loadProfiles([me.id], true);
+    if (this.game) this.renderGame();
+    else await this.showLobby();
   }
 
   /** Reloads the signed-in player's profile and shows their name and rating in the header. */
