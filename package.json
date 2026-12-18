@@ -13,7 +13,11 @@
     "build:functions": "node scripts/build-functions.mjs",
     "test:e2e": "node tests/e2e/online.e2e.mjs && node tests/e2e/passwordReset.e2e.mjs && node tests/e2e/googleSignIn.e2e.mjs && node tests/e2e/redirect.e2e.mjs",
     "training:build": "esbuild training/arena.ts training/export-weights.ts training/verify-native.ts --bundle --platform=node --format=esm --outdir=training/dist --out-extension:.js=.mjs --log-level=warning && gcc -O3 -march=native -pthread -Wall -o training/dist/sown_train training/native/sown_train.c -lm",
-    "training:typecheck": "tsc -p training"
+    "training:typecheck": "tsc -p training",
+    "app:art": "node scripts/make-app-art.mjs && capacitor-assets generate --ios --android --iconBackgroundColor '#1d1b19' --splashBackgroundColor '#0b0a09' --splashBackgroundColorDark '#0b0a09'",
+    "app:sync": "npm run build && cap sync && node scripts/app-config.mjs",
+    "app:ios": "npm run app:sync && cap open ios",
+    "app:android": "npm run app:sync && cap open android"
   },
   "devDependencies": {
     "@capacitor/assets": "^4.0.0",
