@@ -126,8 +126,17 @@ export interface OnlineBackend {
   playerStats(ids: string[]): Promise<PlayerStats[]>;
   /** The longest current ranked win streaks, longest first (players on a streak only). */
   topStreaks(limit: number): Promise<PlayerStats[]>;
-  /** The signed-in player's unfinished games, most recently active first. */
+  /**
+   * The signed-in player's unfinished games, most recently active first,
+   * including rematch offers made to them.
+   */
   myOpenGames(limit: number): Promise<OnlineGame[]>;
+  /** The signed-in player's finished games, most recently ended first. */
+  myFinishedGames(limit: number): Promise<OnlineGame[]>;
+  /** The games of ranked match `matchId` played so far, in order. */
+  matchGames(matchId: string): Promise<OnlineGame[]>;
+  /** Loads ranked matches by id (unknown ids are skipped). */
+  getMatches(ids: string[]): Promise<OnlineMatch[]>;
   /** The signed-in player's reward counters and unlocked items (see supabase/migrations/*_cosmetics.sql). */
   myRewards(): Promise<RewardsSnapshot>;
   /** Reports a finished game against the computer; resolves to the ids of items it unlocked. */
@@ -254,7 +263,7 @@ export async function createSupabaseBackend(config: OnlineConfig): Promise<Onlin
  * invite code (the database refuses `select *` on games from browsers).
  */
 const GAME_COLUMNS = 'id, status, dark, light, created_by, moves, move_count, to_move, turn_started_at, mode, clock_ms, increment_ms, '
-  + 'match_id, match_game, next_game, result, rating_delta, created_at, updated_at';
+  + 'match_id, match_game, next_game, rematch_of, rematch_game, invited, result, rating_delta, created_at, updated_at';
 
 /** The player_stats columns the browser reads. */
 const STATS_COLUMNS = 'player_id, current_streak, best_streak';
@@ -519,12 +528,12 @@ class SupabaseBackend implements OnlineBackend {
     return this.current.id;
   }
 
-  /** Reads the caller's waiting and active games. */
+  /** Reads the caller's waiting and active games, and rematches offered to them. */
   async myOpenGames(limit: number): Promise<OnlineGame[]> {
     if (!this.current) return [];
     const me = this.current.id;
     const { data, error } = await this.client.from('games').select(GAME_COLUMNS)
-      .or(`dark.eq.${me},light.eq.${me}`).in('status', ['waiting', 'active'])
+      .or(`dark.eq.${me},light.eq.${me},invited.eq.${me}`).in('status', ['waiting', 'active'])
       .order('updated_at', { ascending: false }).limit(limit);
     readError(error);
     return Promise.all(((data ?? []) as unknown as OnlineGame[]).map((g) => this.withCode(g)));
@@ -535,6 +544,33 @@ class SupabaseBackend implements OnlineBackend {
     const { data, error } = await this.client.from('games').select(GAME_COLUMNS).eq('id', id).maybeSingle();
     readError(error);
     return data ? this.withCode(data as unknown as OnlineGame) : null;
+  }
+
+  /** Reads the caller's finished games. */
+  async myFinishedGames(limit: number): Promise<OnlineGame[]> {
+    if (!this.current) return [];
+    const me = this.current.id;
+    const { data, error } = await this.client.from('games').select(GAME_COLUMNS)
+      .or(`dark.eq.${me},light.eq.${me}`).eq('status', 'finished')
+      .order('updated_at', { ascending: false }).limit(limit);
+    readError(error);
+    return ((data ?? []) as unknown as OnlineGame[]).map((g) => ({ ...g, code: '' }));
+  }
+
+  /** Reads the games of a ranked match in order. */
+  async matchGames(matchId: string): Promise<OnlineGame[]> {
+    const { data, error } = await this.client.from('games').select(GAME_COLUMNS)
+      .eq('match_id', matchId).order('match_game', { ascending: true });
+    readError(error);
+    return ((data ?? []) as unknown as OnlineGame[]).map((g) => ({ ...g, code: '' }));
+  }
+
+  /** Reads ranked matches by id. */
+  async getMatches(ids: string[]): Promise<OnlineMatch[]> {
+    if (ids.length === 0) return [];
+    const { data, error } = await this.client.from('matches').select('*').in('id', ids);
+    readError(error);
+    return (data ?? []) as OnlineMatch[];
   }
 
   /** Reads one match. */
